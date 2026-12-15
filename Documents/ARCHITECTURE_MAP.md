@@ -1,0 +1,108 @@
+# ARCHITECTURE_MAP.md — Outline Squadron 시스템 · 클래스 · 프로토콜 지도
+
+> **목적**: 모든 팀원과 AI 에이전트가 새 세션을 시작할 때 코드 전체를 헤매지 않고 시스템 경계·클래스 이름·패킷 대역·레벨 구성을 즉시 파악할 수 있도록 유지하는 **살아있는 문서**입니다.
+> **업데이트 규칙**: 새로운 핵심 클래스, 서브시스템, 패킷 그룹, 레벨을 추가/변경할 때 반드시 이 문서의 상태(`[계획]` → `[구현됨]`)와 경로를 함께 갱신하세요.
+
+---
+
+## 1. 시스템 전체 아키텍처
+
+```text
+[Unreal Engine 5.9 Client (C++ 90% + BP 10%)]
+   ├── Core / UI / Ship / FPS / AI / World
+   └── UNetworkSubsystem (UGameInstanceSubsystem)
+           │  TCP/UDP Custom Binary or Protobuf (Shared/Protocol/)
+           ▼
+[Custom C++20 IOCP Server (Server/)]
+   ├── Session / Auth / Matchmaking (4인 분대, 48인 12분대)
+   ├── BattleRoom (20~30Hz 틱, 함대함 OBB 충돌, 함내 FPS 하이브리드 검증, AOI)
+   └── Async DB Worker Pool (계정, 함선 설계도, 인벤토리, 평판, 거래 트랜잭션)
+```
+
+---
+
+## 2. 클라이언트 핵심 C++ 클래스 계획 (`Client/OutlineSquadron/Source/OutlineSquadron/`)
+
+### 2.1 Core (`Core/` — 공통)
+- `[계획]` `UOSGameInstance` — 전역 상태(계정/세션 정보, 현재 로드아웃/선택 함선, 레벨 전환 관리)
+- `[구현됨]` `OSLog.h / .cpp` — 전용 로그 카테고리 (`LogOS`, `LogOSNet`, `LogOSShip`, `LogOSFPS`, `LogOSAI`)
+- `[계획]` `UOSMasterDataSubsystem` — `Shared/Data/` JSON/CSV 마스터 데이터 로드 및 캐싱
+
+### 2.2 Network (`Network/` — 서성호)
+- `[계획]` `UNetworkSubsystem` (`UGameInstanceSubsystem`) — IOCP 서버 소켓 연결, 비동기 Recv/Send 스레드, `TQueue`로 게임 스레드 디스패치, `SendXXX()` / `OnRecvXXX` 델리게이트 제공
+- `[계획]` `UOSInterpolationComponent` — 원격 함선/플레이어/AI 위치·회전 보간 및 Dead Reckoning
+
+### 2.3 Ship (`Ship/` — 윤지훈)
+- `[계획]` `UOSModuleDataAsset` — 함선 모듈 정적 스펙/메시/VFX/제조사 정보
+- `[계획]` `AOSModuleActor` — 개별 함선 모듈 (독립 HP, 부위별 파괴/수리, 기능 상실 연동)
+- `[계획]` `AOSShipBuilder` — 격납고 그리드 스냅 조립기 (전력·질량·추진력 계산, 설계도 직렬화)
+- `[계획]` `AOSSpaceShip` — 6DOF 우주 비행 함선 액터 (모듈 결합, 규모 판정, 충각, 강습 도킹)
+- `[계획]` `IOSShipStationInterface` — 함내 상호작용 콘솔 인터페이스 (조타석·포탑·전탐·수리·함재기)
+- `[계획]` `AOSFighterPawn` — 원격 조종 함재기 (연료 상한·발진·복귀)
+- `[계획]` `AOSShipWindowRig` — 격리 정적 공간(`L_ShipInterior`) 창문용 스카이박스/`SceneCapture` 회전 연동
+
+### 2.4 FPS (`FPS/` — 이성노)
+- `[계획]` `AOSSoldierCharacter` — 플레이어/원격 캐릭터 베이스 (UE5 `SK_Mannequin` 표준, 달리기/슬라이딩/회피, 물리 방어구/에너지 실드)
+- `[계획]` `UOSAnimInstance` — GASP/Lyra/Mixamo 통합 AnimBP용 C++ 변수 연산 + `LeftHandSocket` IK 제어
+- `[계획]` `AOSWeaponBase` — 무기 베이스 (화약/에너지 히트스캔·투사체, 반동, 재장전)
+- `[계획]` `AOSGadgetBase` — 수류탄(화염/EMP), 배치형 실드
+- `[계획]` `UOSHackingComponent` — 함내 콘솔/도어 해킹 상호작용
+
+### 2.5 AI (`AI/` — 이성노)
+- `[계획]` `UOSCrewAIComponent` / `AOSCrewAIController` — 빈 함선 역할(조타·포격·수리) 자동 대행 AI 승무원
+- `[계획]` `AOSEnemyFPSAIController` — 적 함내 방어군 FPS AI (`Behavior Tree` / `StateTree` + `AIPerception`)
+- `[계획]` `AOSEnemyShipAIController` — 적 함선 우주 전투 AI (접근·선회·사격·도주)
+- `[계획]` `UOSAnnouncerSubsystem` — 전투/파손/증원 어나운스 알림 시스템
+
+### 2.6 World & UI (`World/`, `UI/` — 윤지훈·이성노)
+- `[계획]` `AOSSpaceSectorSpawner` — 서버 항성계 시드 기반 행성·소행성(HISM)·성운·우주정거장·환경 기믹 동적 스폰
+- `[계획]` `UOSHUDWidget`, `UOSGalaxyMapWidget`, `UOSCraftWidget`, `UOSTradeWidget`, `UOSLobbyWidget` — `BindWidget` 기반 C++ UI 부모 클래스
+
+---
+
+## 3. 서버 핵심 모듈 계획 (`Server/` — 서성호)
+
+- `[계획]` `Core/IOCPServer` — Completion Port, Worker Thread Pool, `AcceptEx`, 세션 풀
+- `[계획]` `Session/ClientSession` — 패킷 프레이밍, 직렬화/역직렬화, 하트비트, 상태 머신(`Connected → Lobby → InMatch`)
+- `[계획]` `Match/MatchManager` — 4인 분대 매칭, 48인(12분대) 대규모 함대전 매칭 및 함대 배정
+- `[계획]` `Room/BattleRoom` — 20~30Hz 게임 틱, 우주 존/함내 존 멀티 존 필터링, AOI(`SpatialGrid`), 업데이트 주기 차등화
+- `[계획]` `Combat/SpaceCollision` — 서버 권한 OBB/Sphere 바운딩 볼륨 함대함 충돌 & 모듈 HP 판정
+- `[계획]` `Combat/FPSValidator` — 함내 FPS 하이브리드 검증(사거리·쿨타임·잔탄·생존·이동속도 Sanity Check)
+- `[계획]` `DB/AsyncDBPool` — 비동기 DB 작업 큐 (계정, 함선 설계도, 인벤토리, 팩션 평판, 거래 Lock 트랜잭션)
+
+---
+
+## 4. 공용 패킷 ID 대역 예약 (`Shared/Protocol/`)
+
+| ID 대역 | 카테고리 | 주요 패킷 예시 |
+| :--- | :--- | :--- |
+| `1000 ~ 1099` | 인증 · 세션 | `C2S_Login`, `S2C_LoginResult`, `C2S_Heartbeat` |
+| `1100 ~ 1199` | 로비 · 분대 · 매칭 | `C2S_SquadCreate`, `C2S_MatchRequest`, `S2C_RoomAssigned` |
+| `1200 ~ 1299` | 함선 건조 · 로드아웃 | `C2S_ShipSaveBlueprint`, `S2C_ShipBlueprintSync`, `C2S_LoadoutEquip` |
+| `2000 ~ 2199` | 우주 함선 전투 · 동기화 | `C2S_ShipInput`, `S2C_ShipStateSnapshot`, `C2S_ShipFire`, `S2C_ModuleDamaged`, `S2C_DockingStart` |
+| `2200 ~ 2399` | 함내 FPS · 스테이션 · AI | `C2S_PlayerMove`, `C2S_FPSHitReport`, `S2C_DamageConfirmed`, `C2S_StationInteract`, `S2C_AIStateSync` |
+| `3000 ~ 3199` | 미션 · 팩션 · 제작 · 거래 | `C2S_CraftRequest`, `C2S_TradeBuy`, `S2C_ReputationChanged`, `S2C_MissionResult` |
+| `4000 ~ 4099` | 월드 · 항성계 · 48인 함대전 | `S2C_SectorSeed`, `C2S_WarpRequest`, `S2C_FleetBattleStatus` |
+
+---
+
+## 5. 레벨(`.umap`) 소유권 지도 (`Client/OutlineSquadron/Content/Maps/`)
+
+| 레벨 | 용도 | 주 담당 |
+| :--- | :--- | :--- |
+| `L_Login` | 로그인 및 서버 접속 | 서성호 + 이성노 |
+| `L_HangarLobby` | 개인 거점 (Sublevel: `SL_ShipBuilder` / `SL_CraftUI`) | 윤지훈 + 이성노 |
+| `L_SpaceMission` | 단일 베이스 우주 전장 (시드 기반 동적 스폰) | 윤지훈 + 이성노 |
+| `L_ShipInterior` | 함선 내부 격리 정적 FPS 공간 (방식 B, NavMesh 베이킹) | 이성노 + 윤지훈 |
+| `L_FleetBattle` | 최대 48인(12분대) 대규모 함대전 전용 레벨 | 윤지훈 + 서성호 |
+| `L_Homeworld` | 팩션 모행성 반오픈월드 (상업·행정·군사 3구역 `Level Instance`) | 이성노 |
+| `L_Dev_Yoon` / `L_Dev_Lee` / `L_Dev_Seo` | 개인 단위 테스트 샌드박스 맵 | 각자 독립 소유 |
+
+---
+
+## 6. 자동화 & 검증 도구 (`Tools/`)
+
+- `[계획]` `Tools/generate_content.py` — LLM API로 팩션/미션/1~5티어 장비·모듈 JSON 생성
+- `[구현됨]` `Tools/validate_data.py` — `Shared/Data/Schemas/` 기반 JSON 스키마·밸런스 상한·중복 ID 자동 검수
+- `[계획]` `Tools/ue_import_datatables.py` — UE 5.9 Python Editor Script로 검수 완료 CSV/JSON 일괄 임포트
+- `[계획]` `Tools/dummy_bot_48/` — 48인 대규모 함대전 부하 검증용 더미 클라이언트 봇

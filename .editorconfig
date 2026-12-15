@@ -1,0 +1,32 @@
+# Outline Squadron EditorConfig
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+# Unreal Engine C++ & C# build scripts (tabs, Epic standard)
+[Client/**/*.{h,cpp,cs}]
+indent_style = tab
+indent_size = 4
+
+# Custom C++20 IOCP Server & Shared Protocol (4 spaces)
+[{Server,Shared}/**/*.{h,hpp,cpp}]
+indent_style = space
+indent_size = 4
+
+# Python scripts (Tools/)
+[*.py]
+indent_style = space
+indent_size = 4
+
+# JSON / Markdown / YAML
+[*.{json,md,yml,yaml}]
+indent_style = space
+indent_size = 2
+
+# Windows scripts & Unreal INI
+[*.{ini,bat,ps1,sln,vcxproj,filters}]
+end_of_line = crlf

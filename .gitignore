@@ -74,3 +74,63 @@ Plugins/**/Intermediate/*
 
 # Cache files for the editor to use
 DerivedDataCache/*
+
+
+# ==============================================================================
+# Outline Squadron — Secrets, LLM Tools, Python, and IOCP Server ignores
+# ==============================================================================
+
+# Secrets & environment variables (NEVER commit API keys or DB credentials)
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*secret*.json
+*credentials*.json
+
+# Python / LLM scripts (Tools/)
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# C++ IOCP Server build outputs (Server/)
+Server/x64/
+Server/Debug/
+Server/Release/
+Server/**/x64/
+Server/**/Debug/
+Server/**/Release/
+*.pdb
+*.ilk
+*.ipdb
+*.iobj
+*.tlog
+*.log
+
+# Local database files (development prototypes)
+*.db
+*.sqlite
+*.sqlite3
+
+# AI agent local scratch / personal settings
+.claude/settings.local.json
+.cursor/
+
+# Unreal Engine subdirectory build/cache outputs (monorepo Client/OutlineSquadron/)
+**/Binaries/
+**/Intermediate/
+**/Saved/
+**/DerivedDataCache/
+**/Backup/
+**/.vs/
+**/Build/*
+!**/Build/*/
+UpgradeLog*.htm
+~$*
+
+# Keep the custom IOCP server solution tracked while ignoring Unreal-generated solutions
+!Server/OutlineSquadronServer.sln
