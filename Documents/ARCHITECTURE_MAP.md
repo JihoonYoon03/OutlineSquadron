@@ -74,9 +74,11 @@
 
 ## 4. 공용 패킷 ID 대역 예약 (`Shared/Protocol/`)
 
+전체 개발 기간의 공통 규칙은 [커스텀 바이너리 직렬화 규격](패킷_직렬화_규격.md), W01~W04의 26종 설계안은 [1차 패킷 명세서](1차_패킷_명세서.md)를 참조한다. 등록된 ID는 [PacketHeader.h](../Shared/Protocol/PacketHeader.h)를 기준으로 한다.
+
 | ID 대역 | 카테고리 | 주요 패킷 예시 |
 | :--- | :--- | :--- |
-| `1000 ~ 1099` | 인증 · 세션 | `C2S_Login`, `S2C_LoginResult`, `C2S_Heartbeat` |
+| `1000 ~ 1099` | 인증 · 세션 | `C2S_Login`, `S2C_LoginResult`, `C2S_Ping`, `S2C_Pong` |
 | `1100 ~ 1199` | 로비 · 분대 · 매칭 | `C2S_SquadCreate`, `C2S_MatchRequest`, `S2C_RoomAssigned` |
 | `1200 ~ 1299` | 함선 건조 · 로드아웃 | `C2S_ShipSaveBlueprint`, `S2C_ShipBlueprintSync`, `C2S_LoadoutEquip` |
 | `2000 ~ 2199` | 우주 함선 전투 · 동기화 | `C2S_ShipInput`, `S2C_ShipStateSnapshot`, `C2S_ShipFire`, `S2C_ModuleDamaged`, `S2C_DockingStart` |
