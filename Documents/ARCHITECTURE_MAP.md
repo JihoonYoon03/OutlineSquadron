@@ -42,8 +42,12 @@
 - `[계획]` `AOSShipWindowRig` — 격리 정적 공간(`L_ShipInterior`) 창문용 스카이박스/`SceneCapture` 회전 연동
 
 ### 2.4 FPS (`FPS/` — 이성노)
-- `[계획]` `AOSSoldierCharacter` — 플레이어/원격 캐릭터 베이스 (UE5 `SK_Mannequin` 표준, 달리기/슬라이딩/회피, 물리 방어구/에너지 실드)
-- `[계획]` `UOSAnimInstance` — GASP/Lyra/Mixamo 통합 AnimBP용 C++ 변수 연산 + `LeftHandSocket` IK 제어
+- `[부분 구현]` `/Game/Lee_FPS/Blueprints/BP_OSPlayerCharacter` — 엔진의 `ACharacter`를 직접 상속한다. Manny, CameraArm, Camera, 이동 클립 20개와 아래 세 컴포넌트를 BP에서 구성한다. 원격 플레이어와 전투는 미구현이다.
+  - `UOSInputComponent` (PlayerControls) — 로컬 조종 시작·종료에 맞춰 Enhanced Input과 마우스 입력을 연결·해제한다.
+  - `UOSLocomotionComponent` (Locomotion) — 걷기·달리기 속도를 관리하고 ACharacter와 CharacterMovement에 이동 및 점프를 전달한다.
+  - `UOSAnimationComponent` (MovementAnimation) — 이동 이벤트에서 8방향 걷기·달리기, 대기, 도약, 낙하, 착지 클립을 선택한다.
+- `[구현됨]` `/Game/Lee_FPS/Blueprints/BP_OSMovementTestGameMode` — 엔진의 `AGameModeBase`를 직접 상속한다. `/Game/Lee_FPS/Test`의 GameMode Override에 지정되며 Default Pawn Class는 `BP_OSPlayerCharacter`다.
+- `[부분 구현]` `UOSAnimInstance` — `FPS/OSAnimInstance.cpp`의 `FOSMovementProxy`가 대기·걷기·달리기·점프·착지 포즈를 블렌딩한다. 이동 방향과 보행 속도가 바뀔 때 이전 주기의 진행 비율을 이어받는다. 무기 IK는 미구현이다.
 - `[계획]` `AOSWeaponBase` — 무기 베이스 (화약/에너지 히트스캔·투사체, 반동, 재장전)
 - `[계획]` `AOSGadgetBase` — 수류탄(화염/EMP), 배치형 실드
 - `[계획]` `UOSHackingComponent` — 함내 콘솔/도어 해킹 상호작용
