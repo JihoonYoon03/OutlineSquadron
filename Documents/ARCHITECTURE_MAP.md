@@ -11,12 +11,12 @@
 [Unreal Engine 5.9 Client (C++ 90% + BP 10%)]
    ├── Core / UI / Ship / FPS / AI / World
    └── UNetworkSubsystem (UGameInstanceSubsystem)
-           │  TCP/UDP Custom Binary or Protobuf (Shared/Protocol/)
+           │  TCP/UDP Custom Binary + ByteBuffer (Shared/Protocol/)
            ▼
 [Custom C++20 IOCP Server (Server/)]
    ├── Session / Auth / Matchmaking (4인 분대, 48인 12분대)
    ├── BattleRoom (20~30Hz 틱, 함대함 OBB 충돌, 함내 FPS 하이브리드 검증, AOI)
-   └── Async DB Worker Pool (계정, 함선 설계도, 인벤토리, 평판, 거래 트랜잭션)
+   └── Async DB Worker Pool (IDatabase 추상화: 초기 SQLite/인메모리 → 3개월차 RDBMS/SQLite WAL 확정)
 ```
 
 ---
@@ -33,9 +33,10 @@
 - `[계획]` `UOSInterpolationComponent` — 원격 함선/플레이어/AI 위치·회전 보간 및 Dead Reckoning
 
 ### 2.3 Ship (`Ship/` — 윤지훈)
-- `[계획]` `UOSModuleDataAsset` — 함선 모듈 정적 스펙/메시/VFX/제조사 정보
-- `[계획]` `AOSModuleActor` — 개별 함선 모듈 (독립 HP, 부위별 파괴/수리, 기능 상실 연동)
-- `[계획]` `AOSShipBuilder` — 격납고 그리드 스냅 조립기 (전력·질량·추진력 계산, 설계도 직렬화)
+- `[구현됨]` `OSShipTypes.h` — 함선 모듈 카테고리·제조사·규모 Enum 및 `FOSModulePlacement`, `FOSShipBlueprintData`, `FOSShipStats` 구조체
+- `[구현됨]` `UOSModuleDataAsset` — 함선 모듈 정적 스펙/그리드 크기/추진 방향/메시/파괴 메시 DataAsset
+- `[구현됨]` `AOSModuleActor` — 개별 함선 모듈 (독립 HP, 부위별 파괴/수리, `OnModuleDestroyed` 델리게이트)
+- `[구현됨]` `AOSShipBuilder` — 3D 그리드 스냅 조립기 (겹침·인접성 검증, 전력·질량·6방향 추진력 실시간 계산, JSON 직렬화/역직렬화)
 - `[계획]` `AOSSpaceShip` — 6DOF 우주 비행 함선 액터 (모듈 결합, 규모 판정, 충각, 강습 도킹)
 - `[계획]` `IOSShipStationInterface` — 함내 상호작용 콘솔 인터페이스 (조타석·포탑·전탐·수리·함재기)
 - `[계획]` `AOSFighterPawn` — 원격 조종 함재기 (연료 상한·발진·복귀)
