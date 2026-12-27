@@ -17,5 +17,8 @@
     <ClInclude Include="..\..\Shared\Protocol\PacketHeader.h">
       <Filter>Shared</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\Shared\Protocol\PacketCodec.h"><Filter>Shared</Filter></ClInclude>
+    <ClInclude Include="..\..\Shared\Protocol\PacketReader.h"><Filter>Shared</Filter></ClInclude>
+    <ClInclude Include="..\..\Shared\Protocol\PacketWriter.h"><Filter>Shared</Filter></ClInclude>
   </ItemGroup>
 </Project>

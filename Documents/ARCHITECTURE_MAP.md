@@ -76,6 +76,8 @@
 
 전체 개발 기간의 공통 규칙은 [커스텀 바이너리 직렬화 규격](패킷_직렬화_규격.md), W01~W04의 26종 설계안은 [1차 패킷 명세서](1차_패킷_명세서.md)를 참조한다. 등록된 ID는 [PacketHeader.h](../Shared/Protocol/PacketHeader.h)를 기준으로 한다.
 
+- `[구현됨]` [PacketCodec.h](../Shared/Protocol/PacketCodec.h)의 InspectFrame은 수신 방향과 ID별 길이를 검증한다. [PacketWriter](../Shared/Protocol/PacketWriter.h)와 [PacketReader](../Shared/Protocol/PacketReader.h)는 서버와 UE가 함께 쓰는 C++20 직렬화 계층이다. [사용법](../Shared/README.md)를 참고한다.
+
 | ID 대역 | 카테고리 | 주요 패킷 예시 |
 | :--- | :--- | :--- |
 | `1000 ~ 1099` | 인증 · 세션 | `C2S_Login`, `S2C_LoginResult`, `C2S_Ping`, `S2C_Pong` |
