@@ -134,3 +134,7 @@ UpgradeLog*.htm
 
 # Keep the custom IOCP server solution tracked while ignoring Unreal-generated solutions
 !Server/OutlineSquadronServer.sln
+
+# Local packet codec tests
+/Shared/Tests/
+/Client/OutlineSquadron/Source/OutlineSquadron/Network/Tests/

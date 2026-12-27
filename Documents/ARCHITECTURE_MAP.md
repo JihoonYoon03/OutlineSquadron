@@ -67,7 +67,7 @@
 
 ## 3. 서버 핵심 모듈 계획 (`Server/` — 서성호)
 
-- `[계획]` `Core/IOCPServer` — Completion Port, Worker Thread Pool, `AcceptEx`, 세션 풀
+- `[구현됨]` [Core/IOCPServer](../Server/OutlineSquadronServer/src/Core/IOCPServer.cpp) — Completion Port, 워커 스레드 풀, 로컬 `AcceptEx` 접속 대기 및 종료 처리. W01은 수락 후 소켓을 닫으며 세션 풀과 송수신은 후속 작업이다.
 - `[계획]` `Session/ClientSession` — 패킷 프레이밍, 직렬화/역직렬화, 하트비트, 상태 머신(`Connected → Lobby → InMatch`)
 - `[계획]` `Match/MatchManager` — 4인 분대 매칭, 48인(12분대) 대규모 함대전 매칭 및 함대 배정
 - `[계획]` `Room/BattleRoom` — 20~30Hz 게임 틱, 우주 존/함내 존 멀티 존 필터링, AOI(`SpatialGrid`), 업데이트 주기 차등화
@@ -79,9 +79,13 @@
 
 ## 4. 공용 패킷 ID 대역 예약 (`Shared/Protocol/`)
 
+전체 개발 기간의 공통 규칙은 [커스텀 바이너리 직렬화 규격](패킷_직렬화_규격.md), W01~W04의 26종 설계안은 [1차 패킷 명세서](1차_패킷_명세서.md)를 참조한다. 등록된 ID는 [PacketHeader.h](../Shared/Protocol/PacketHeader.h)를 기준으로 한다.
+
+- `[구현됨]` [PacketCodec.h](../Shared/Protocol/PacketCodec.h)의 InspectFrame은 수신 방향과 ID별 길이를 검증한다. [PacketWriter](../Shared/Protocol/PacketWriter.h)와 [PacketReader](../Shared/Protocol/PacketReader.h)는 서버와 UE가 함께 쓰는 C++20 직렬화 계층이다. [사용법](../Shared/README.md)를 참고한다.
+
 | ID 대역 | 카테고리 | 주요 패킷 예시 |
 | :--- | :--- | :--- |
-| `1000 ~ 1099` | 인증 · 세션 | `C2S_Login`, `S2C_LoginResult`, `C2S_Heartbeat` |
+| `1000 ~ 1099` | 인증 · 세션 | `C2S_Login`, `S2C_LoginResult`, `C2S_Ping`, `S2C_Pong` |
 | `1100 ~ 1199` | 로비 · 분대 · 매칭 | `C2S_SquadCreate`, `C2S_MatchRequest`, `S2C_RoomAssigned` |
 | `1200 ~ 1299` | 함선 건조 · 로드아웃 | `C2S_ShipSaveBlueprint`, `S2C_ShipBlueprintSync`, `C2S_LoadoutEquip` |
 | `2000 ~ 2199` | 우주 함선 전투 · 동기화 | `C2S_ShipInput`, `S2C_ShipStateSnapshot`, `C2S_ShipFire`, `S2C_ModuleDamaged`, `S2C_DockingStart` |
