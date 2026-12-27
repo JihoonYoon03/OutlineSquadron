@@ -62,7 +62,7 @@
 
 ## 3. 서버 핵심 모듈 계획 (`Server/` — 서성호)
 
-- `[계획]` `Core/IOCPServer` — Completion Port, Worker Thread Pool, `AcceptEx`, 세션 풀
+- `[구현됨]` [Core/IOCPServer](../Server/OutlineSquadronServer/src/Core/IOCPServer.cpp) — Completion Port, 워커 스레드 풀, 로컬 `AcceptEx` 접속 대기 및 종료 처리. W01은 수락 후 소켓을 닫으며 세션 풀과 송수신은 후속 작업이다.
 - `[계획]` `Session/ClientSession` — 패킷 프레이밍, 직렬화/역직렬화, 하트비트, 상태 머신(`Connected → Lobby → InMatch`)
 - `[계획]` `Match/MatchManager` — 4인 분대 매칭, 48인(12분대) 대규모 함대전 매칭 및 함대 배정
 - `[계획]` `Room/BattleRoom` — 20~30Hz 게임 틱, 우주 존/함내 존 멀티 존 필터링, AOI(`SpatialGrid`), 업데이트 주기 차등화

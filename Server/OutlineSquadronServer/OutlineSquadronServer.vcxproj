@@ -87,9 +87,11 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="src\main.cpp" />
+    <ClCompile Include="src\Core\IOCPServer.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\Shared\Protocol\PacketHeader.h" />
+    <ClInclude Include="src\Core\IOCPServer.h" />
     <ClInclude Include="..\..\Shared\Protocol\PacketCodec.h" />
     <ClInclude Include="..\..\Shared\Protocol\PacketReader.h" />
     <ClInclude Include="..\..\Shared\Protocol\PacketWriter.h" />
