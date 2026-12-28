@@ -27,7 +27,10 @@ combat = ['Locomotion/Rifle/MM_Rifle_Idle_'+n for n in ['ADS','Hipfire']] + ['Ac
 manny = out+'Characters/Manny/Meshes/'
 target = load(manny+'SKM_Manny')
 sk = load(manny+'SK_Mannequin')
-groups = {k:[k+'_Loop_'+d for d in ('F','FR','RR','BR','B','BL','LL','FL')] for k in ('Walk','Run','Crouch')}
+directions = ('F','FR','RR','BR','B','BL','LL','FL')
+groups = {k:[k+'_Loop_'+d for d in directions] for k in ('Walk','Run','Crouch')}
+groups['Stop'] = [f'{gait}_Stop_{direction}_{foot}foot'
+                  for gait in ('Walk', 'Run') for direction in directions for foot in 'LR']
 groups['Idle'] = ['Stand_Idle_Loop','Crouch_Idle_Loop']
 groups['Crouch'] += ['Transition_Stand_to_Crouch','Transition_Crouch_to_Stand']
 groups['Sprint'] = ['Sprint_Loop_F']
@@ -43,13 +46,20 @@ if os.environ['LEE_MODE']=='bake':
         args.ik_retarget_asset = rtg
         args.include_referenced_assets = False
         args.target_path = loc+folder
-        args.assets_to_retarget = [lib.find_asset_data(ga+'Animations/'+folder+'/M_Neutral_'+n) for n in names]
+        # GASP stores stops with their gait. Lee_FPS keeps the pairs together.
+        args.assets_to_retarget = [
+            lib.find_asset_data(ga+'Animations/'+(n.split('_', 1)[0] if folder == 'Stop' else folder)+'/M_Neutral_'+n)
+            for n in names]
         results = u.IKRetargetBatchOperation.run_batch_retarget(args)
         u.log('BAKED '+str([str(r.package_name) for r in results]))
         assert len(results)==len(names)
         for result in results:
             seq = result.get_asset()
             u.AnimationLibrary.remove_all_animation_notify_tracks(seq)
+            if folder == 'Stop':
+                u.AnimationLibrary.set_root_motion_enabled(seq, False)
+                seq.set_editor_property('root_motion_root_lock', u.RootMotionRootLock.REF_POSE)
+                u.AnimationLibrary.set_is_root_motion_lock_forced(seq, True)
             assert lib.save_loaded_asset(seq,False)
 
     for p in lib.list_assets(out):

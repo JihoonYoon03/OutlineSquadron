@@ -1,4 +1,7 @@
 """Create the editable Test player and level-specific game mode using UE editor APIs."""
+from pathlib import Path
+import runpy
+
 import unreal as u
 
 ROOT = "/Game/Lee_FPS"
@@ -124,7 +127,6 @@ def player_blueprint():
         ("CameraArm", u.SpringArmComponent, None),
         ("Camera", u.CameraComponent, "CameraArm"),
         ("Locomotion", u.OSLocomotionComponent, None),
-        ("PlayerControls", u.OSInputComponent, None),
         ("MovementAnimation", u.OSAnimationComponent, None),
     ):
         if add_component(bp, name, cls.static_class(), parent):
@@ -138,6 +140,11 @@ def player_blueprint():
             configure_camera(bp)
         if "MovementAnimation" in added:
             configure_clips(template(bp, "MovementAnimation"))
+    if created or find_node(bp, "PlayerControls"):
+        # Migrate the original player once. Preserve subsequent edits to the input graph.
+        script = Path(u.Paths.convert_relative_path_to_full(u.Paths.project_content_dir())) / "Lee_FPS" / "setup_input.py"
+        runpy.run_path(str(script))["configure_input"](bp)
+    elif added:
         save(bp)
     for handle, item in nodes(bp):
         name = data.get_variable_name(item)
