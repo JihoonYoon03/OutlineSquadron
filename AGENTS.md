@@ -7,7 +7,7 @@
 ## 1. 프로젝트 개요 & 기술 스택
 
 - **장르/목표**: SF 4인 협동 PVE RPG + 최대 48인(12분대) 대규모 함대전 (우주 해적 컨셉)
-- **개발 기간**: 2026.12.22 ~ 2027.06.14 (6개월 / 25주)
+- **개발 기간**: 2026.12.22 ~ 2027.06.14 (6개월 / 25주 — **2배 압축 개발**: W01~W13 전체 코어 구조 완성 → W14~W21 집중 폴리싱 → W22~W25 최종 QA·시연)
 - **클라이언트**: Unreal Engine 5.9 (`Blank C++`, Desktop, Starter Content OFF, Raytracing OFF) · Visual Studio 2026
 - **서버**: 자체 제작 **Windows C++20 IOCP 서버** (`Server/`) — 언리얼 기본 네트워킹 미사용
 - **콘텐츠 파이프라인**: LLM 기반 JSON/CSV 데이터 대량 생성 + 자동 검수(`Tools/`) · Tripo/Meshy 3D AI · GASP/Lyra/Paragon/Mixamo 애니메이션(UE5 `SK_Mannequin` 통일)
@@ -115,6 +115,10 @@ OutlineSquadron/
   ```powershell
   msbuild Server\OutlineSquadronServer.sln /p:Configuration=Debug /p:Platform=x64
   ```
+- **UE 자동화 테스트 실행 (`Ship/` 예시)**:
+  ```powershell
+  "C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "c:\Users\wlgns\Documents\Github\OutlineSquadron\Client\OutlineSquadron\OutlineSquadron.uproject" -ExecCmds="Automation RunTests OutlineSquadron.Ship; Quit" -NullRHI -NoSound -Unattended -NoSplash -stdout -FullStdOutLogOutput
+  ```
 - **LLM 마스터 데이터 검증**:
   ```powershell
   python Tools\validate_data.py
@@ -126,5 +130,5 @@ OutlineSquadron/
 
 - **Small PR / 1기능 1커밋**: 거대한 시스템을 한 번에 생성하지 말고, *"설계/인터페이스 → 코어 구현 → 빌드 확인 → 단위 테스트"* 단위로 쪼개어 진행.
 - **레벨(`.umap`) 충돌 방지**: 평소 기능 개발 및 테스트는 반드시 개인 테스트 맵(`L_Dev_Yoon`, `L_Dev_Lee`, `L_Dev_Seo`)에서 수행.
-- **브랜치 전략**: `main`(마일스톤 릴리즈) ← `dev`(매주 월요일 통합) ← `feat/<이니셜>-<기능>`.
-- **커밋 메시지 형식**: `feat:`, `fix:`, `refactor:`, `chore:`, `docs:`, `perf:` 접두사 사용.
+- **브랜치 전략**: `main`(마일스톤 릴리즈) ← `dev`(**매주 월요일·목요일 주 2회 통합**) ← `feat/<이니셜>-<기능>` (또는 `<이니셜>_Dev_<기능>`).
+- **커밋 메시지 형식**: `feat:`, `fix:`, `refactor:`, `chore:`, `docs:`, `perf:` 접두사 + **한국어 설명** 사용.

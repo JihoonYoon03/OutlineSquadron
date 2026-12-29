@@ -34,9 +34,11 @@
 
 ### 2.3 Ship (`Ship/` — 윤지훈)
 - `[구현됨]` `OSShipTypes.h` — 함선 모듈 카테고리·제조사·규모 Enum 및 `FOSModulePlacement`, `FOSShipBlueprintData`, `FOSShipStats` 구조체
-- `[구현됨]` `UOSModuleDataAsset` — 함선 모듈 정적 스펙/그리드 크기/추진 방향/메시/파괴 메시 DataAsset
-- `[구현됨]` `AOSModuleActor` — 개별 함선 모듈 (독립 HP, 부위별 파괴/수리, `OnModuleDestroyed` 델리게이트)
-- `[구현됨]` `AOSShipBuilder` — 3D 그리드 스냅 조립기 (겹침·인접성 검증, 전력·질량·6방향 추진력 실시간 계산, JSON 직렬화/역직렬화)
+- `[구현됨]` `UOSModuleDataAsset` — 함선 모듈 정적 스펙/비균일 그리드 크기(`GridSize`)/추진 방향/메시·오프셋(`MeshVisualOffset`/`Scale`)/파괴 메시 DataAsset
+- `[구현됨]` `AOSModuleActor` — 개별 함선 모듈 (카테고리별 그레이박스 색상, 독립 HP, 부위별 파괴/수리, `OnModuleDestroyed` 델리게이트)
+- `[구현됨]` `AOSShipBuilder` — 3D 그리드 스냅 조립기 (겹침·인접성·멀티셀 면 스냅, 격납고 `Y=0` 대칭 미러, 전체 이동·외접 중심 정렬, 100단계 Undo/Redo 히스토리, 전력·질량·6방향 추진력 실시간 계산, JSON 직렬화/역직렬화)
+- `[구현됨]` `AOSShipBuilderPawn` / `AOSShipBuilderPlayerController` / `AOSShipBuilderHUD` / `AOSShipBuilderGameMode` — 자유비행 3D 조립기(WASD+마우스, Space/C 상하강, 휠 회전, 휠클릭 모듈 스포이드, `Q` 홀드 2단계 원형 퀵슬롯, `M` 미러, 화살표 이동, `.` 중앙 정렬, `Ctrl+Z/X` 홀드 연속 실행취소/복구, `Del` 삭제 확인창, `E` 인벤토리 훅, GUI 연동용 `OSSaveShip`/`OSLoadShip`)
+- `[구현됨]` `OSShipBuilderTest.cpp` — UE Automation 자동화 단위 테스트 5종 (`OutlineSquadron.Ship.*`)
 - `[계획]` `AOSSpaceShip` — 6DOF 우주 비행 함선 액터 (모듈 결합, 규모 판정, 충각, 강습 도킹)
 - `[계획]` `IOSShipStationInterface` — 함내 상호작용 콘솔 인터페이스 (조타석·포탑·전탐·수리·함재기)
 - `[계획]` `AOSFighterPawn` — 원격 조종 함재기 (연료 상한·발진·복귀)
@@ -105,13 +107,14 @@
 | `L_ShipInterior` | 함선 내부 격리 정적 FPS 공간 (방식 B, NavMesh 베이킹) | 이성노 + 윤지훈 |
 | `L_FleetBattle` | 최대 48인(12분대) 대규모 함대전 전용 레벨 | 윤지훈 + 서성호 |
 | `L_Homeworld` | 팩션 모행성 반오픈월드 (상업·행정·군사 3구역 `Level Instance`) | 이성노 |
-| `L_Dev_Yoon` / `L_Dev_Lee` / `L_Dev_Seo` | 개인 단위 테스트 샌드박스 맵 | 각자 독립 소유 |
+| `L_Dev_Yoon` (`Yoon_Ship/Maps/Dev/`) / `Lee_FPS/Test` / `L_Dev_Seo` | 개인 단위 테스트 샌드박스 맵 | 각자 독립 소유 |
 
 ---
 
 ## 6. 자동화 & 검증 도구 (`Tools/`)
 
 - `[계획]` `Tools/generate_content.py` — LLM API로 팩션/미션/1~5티어 장비·모듈 JSON 생성
+- `[구현됨]` `Tools/setup_yoon_ship_assets.py` — UE 5.9 Python 스크립트 (`Shared/Data/Tables/ship_modules.json` → `Yoon_Ship` DataAsset 생성 & `L_Dev_Yoon` 자동 세팅)
 - `[구현됨]` `Tools/validate_data.py` — `Shared/Data/Schemas/` 기반 JSON 스키마·밸런스 상한·중복 ID 자동 검수
 - `[계획]` `Tools/ue_import_datatables.py` — UE 5.9 Python Editor Script로 검수 완료 CSV/JSON 일괄 임포트
 - `[계획]` `Tools/dummy_bot_48/` — 48인 대규모 함대전 부하 검증용 더미 클라이언트 봇
