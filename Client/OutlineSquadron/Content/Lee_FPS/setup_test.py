@@ -140,18 +140,16 @@ def player_blueprint():
             configure_camera(bp)
         if "MovementAnimation" in added:
             configure_clips(template(bp, "MovementAnimation"))
-    if created or find_node(bp, "PlayerControls"):
-        # Migrate the original player once. Preserve subsequent edits to the input graph.
-        script = Path(u.Paths.convert_relative_path_to_full(u.Paths.project_content_dir())) / "Lee_FPS" / "setup_input.py"
-        runpy.run_path(str(script))["configure_input"](bp)
-    elif added:
         save(bp)
+    content = Path(u.Paths.convert_relative_path_to_full(u.Paths.project_content_dir()))
+    script = content / "Lee_FPS" / "setup_input.py"
+    controller = runpy.run_path(str(script))["configure_input"](bp)
     for handle, item in nodes(bp):
         name = data.get_variable_name(item)
         parent = data.get_parent_handle(item)
         parent_name = data.get_variable_name(data.get_data(parent)) if data.is_handle_valid(parent) else ""
         u.log(f"LEE_COMPONENT {name} parent={parent_name}")
-    return bp.generated_class()
+    return bp.generated_class(), controller
 
 
 def setup():
@@ -166,18 +164,22 @@ def setup():
     ):
         raise RuntimeError("Test already has a custom game mode")
 
-    player = player_blueprint()
+    player, controller = player_blueprint()
     u.log("LEE_PLAYER " + player.get_path_name())
 
     mode_bp, new_mode = blueprint(MODE, u.GameModeBase)
     mode = mode_bp.generated_class()
     defaults = u.get_default_object(mode)
     previous = defaults.get_editor_property("default_pawn_class")
-    if new_mode:
-        defaults.set_editor_property("default_pawn_class", player)
-        save(mode_bp)
-    elif previous != player:
+    previous_controller = defaults.get_editor_property("player_controller_class")
+    if not new_mode and previous != player:
         raise RuntimeError("Existing game mode has a different pawn")
+    if not new_mode and previous_controller not in (u.PlayerController.static_class(), controller):
+        raise RuntimeError("Existing game mode has a different player controller")
+    if new_mode or previous_controller != controller:
+        defaults.set_editor_property("default_pawn_class", player)
+        defaults.set_editor_property("player_controller_class", controller)
+        save(mode_bp)
     if current != mode:
         settings.set_editor_property("default_game_mode", mode)
         if not level.save_current_level():

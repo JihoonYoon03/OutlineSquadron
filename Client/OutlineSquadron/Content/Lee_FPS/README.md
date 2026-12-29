@@ -13,9 +13,14 @@ UE 5.9 콘텐츠 브라우저의 /Game/Lee_FPS에서 사용한다.
 
 ## Enhanced Input
 
-Test의 GameMode Override는 `Blueprints/BP_OSMovementTestGameMode`이고 Default Pawn Class는 `Blueprints/BP_OSPlayerCharacter`다. 플레이어 BP는 엔진의 Character를 직접 상속한다. 레벨에 플레이어를 따로 배치할 필요가 없다.
+Test의 GameMode Override는 `Blueprints/BP_OSMovementTestGameMode`다. 이 게임 모드에서 Player Controller Class는 `BP_OSPlayerController`, Default Pawn Class는 `BP_OSPlayerCharacter`로 지정했다. 레벨에 플레이어를 따로 배치할 필요가 없다.
 
-키와 마우스 감도는 `Input/IMC_Player`에서 편집한다. 액션은 `Input/Actions`에 있고 각 이벤트는 `BP_OSPlayerCharacter`의 Event Graph에 있다.
+키와 마우스 감도는 `Input/IMC_Player`의 Default Key Mappings에서 편집한다. 입력 액션은 `Input/Actions`에 있다.
+
+| 블루프린트 | 역할 |
+|---|---|
+| BP_OSPlayerController | 로컬 플레이어의 Enhanced Input 서브시스템에 캐릭터용 매핑을 등록하고 해제한다. |
+| BP_OSPlayerCharacter | Event Graph에서 아래 네 가지 입력 액션을 직접 받아 이동, 시점 회전, 점프와 달리기를 처리한다. |
 
 | 액션 | 기본 키 | 처리 방식 |
 |---|---|---|
@@ -24,7 +29,9 @@ Test의 GameMode Override는 `Blueprints/BP_OSMovementTestGameMode`이고 Defaul
 | IA_Jump | Space Bar | 누르면 Jump, 놓거나 취소하면 Stop Jumping을 호출한다. |
 | IA_Run | Left Shift, Right Shift | 누르면 직전 걷기 속도를 저장하고, 놓거나 취소하면 저장한 값으로 복귀한다. |
 
-BP의 `ApplyPlayerMapping`이 로컬 플레이어에 `IMC_Player`를 등록한다. 컨트롤러가 바뀌거나 플레이가 끝나면 `RemovePlayerMapping`이 이 매핑만 해제하고 달리기와 점프를 종료한다.
+캐릭터용 매핑은 `BP_OSPlayerController → Class Defaults → Player Input → Mapping Context`에서 지정한다. 기본값은 `IMC_Player`다. 컨트롤러는 BeginPlay와 OnPossessedPawnChanged에서 `RefreshPlayerMapping`을 호출한다. 이전에 등록한 매핑만 제거하고, 현재 조종 대상이 Character이면 지정한 매핑을 우선순위 0으로 등록한다. EndPlay에서도 해당 매핑만 해제한다.
+
+캐릭터는 Shift나 Space 입력이 끝나거나 취소될 때 걷기 속도를 복원하거나 점프 입력을 해제한다. 컨트롤러가 바뀌거나 플레이가 끝날 때 두 상태를 모두 초기화한다.
 
 ## 플레이어 설정
 
@@ -55,7 +62,7 @@ BP의 `ApplyPlayerMapping`이 로컬 플레이어에 `IMC_Player`를 등록한�
 
 ## 재생성
 
-`setup_test.py`는 캐릭터를 새로 만들거나 기존 PlayerControls를 이전할 때 `setup_input.py`로 입력 에셋과 BP 그래프를 구성한다. 이때 UE 에디터의 BlueprintToolsets 플러그인을 사용한다. 입력과 정지 전환은 저장된 BP에 들어 있어 일반 플레이에는 스크립트 실행이 필요 없다.
+`setup_test.py`는 `setup_input.py`로 컨트롤러의 매핑 관리와 캐릭터의 입력 이벤트를 구성하고 Test 전용 게임 모드에 연결한다. 최초 생성에는 UE 에디터의 BlueprintToolsets 플러그인을 사용한다. 이미 연결된 BP는 다시 작성하지 않는다. 일반 플레이에는 스크립트 실행이 필요 없다.
 
 Outline Squadron 에디터를 닫고 이 폴더에서 PowerShell로 실행한다. UE_ROOT는 Engine 폴더의 상위 폴더, LYRA_ROOT와 GASP_ROOT는 각각 uproject 파일이 있는 폴더로 설정한다.
 

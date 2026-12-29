@@ -1,4 +1,4 @@
-"""Create the Lee_FPS Enhanced Input assets and wire the Character Blueprint in UE 5.9."""
+"""Author the Lee_FPS controller mappings and character input actions in UE 5.9."""
 import unreal as u
 
 ROOT = "/Game/Lee_FPS"
@@ -91,38 +91,103 @@ def input_assets(yaw, pitch):
     return context
 
 
-GRAPH = """
+BLUEPRINTS = ROOT + "/Blueprints"
+CONTROLLER = BLUEPRINTS + "/BP_OSPlayerController"
+
+
+def read_graph(bp):
+    return u.get_default_object(u.BlueprintDslToolset).call_method(
+        "Read", (bp.get_path_name(), "", False)).get_editor_property("dsl")
+
+
+def write_graph(bp, graph):
+    u.get_default_object(u.BlueprintDslToolset).call_method("Write", (bp.get_path_name(), graph, ""))
+    compile_asset(bp)
+
+
+def compile_asset(bp):
+    if not editor.compile_blueprint(bp):
+        raise RuntimeError("Cannot compile Blueprint " + bp.get_path_name())
+
+
+def add_function(bp, name):
+    graph = editor.add_function_graph(bp, name)
+    if not graph or graph.get_name() != name:
+        raise RuntimeError("Cannot add function " + name)
+    return graph
+
+
+def add_variable(bp, name, pin_type):
+    if not editor.add_member_variable(bp, name, pin_type):
+        raise RuntimeError("Cannot add variable " + name)
+    editor.set_blueprint_variable_category(bp, name, "Player Input")
+
+
+CONTROLLER_GRAPH = """
+(event `self.ReceiveBeginPlay`
+  (if (`self.IsLocalPlayerController`)
+    (add `self.OnPossessedPawnChanged` (`|CreateDelegate` :!event `InputPawnChanged`))
+    (`self.RefreshPlayerMapping`)))
+
+(event `InputPawnChanged` :!signature `self.OnPossessedPawnChanged`
+  (params (OldPawn) (NewPawn))
+  (`self.RefreshPlayerMapping`))
+
+(event `self.ReceiveEndPlay`
+  (remove `self.OnPossessedPawnChanged` (`|CreateDelegate` :!event `InputPawnChanged`))
+  (`self.RemovePlayerMapping`))
+
+(fn `RefreshPlayerMapping`
+  (`self.RemovePlayerMapping`)
+  (bind (character isCharacter) (cast `Character` (`self.K2_GetPawn`) :!pure true))
+  (bind inputs (pcsubsystem `EnhancedInputLocalPlayerSubsystem` self))
+  (bind context (`self.MappingContext`))
+  (if (and isCharacter (`KismetSystemLibrary.IsValid` inputs) (`KismetSystemLibrary.IsValid` context))
+    (`EnhancedInputSubsystemInterface.AddMappingContext` :`self` inputs :`MappingContext` context :`Priority` 0)
+    (set `self.ActiveMappingContext` context)))
+
+(fn `RemovePlayerMapping`
+  (bind inputs (pcsubsystem `EnhancedInputLocalPlayerSubsystem` self))
+  (if (and (`KismetSystemLibrary.IsValid` inputs) (`KismetSystemLibrary.IsValid` (`self.ActiveMappingContext`)))
+    (`EnhancedInputSubsystemInterface.RemoveMappingContext` :`self` inputs :`MappingContext` (`self.ActiveMappingContext`)))
+  (set `self.ActiveMappingContext` null))
+"""
+
+
+def controller_asset(context):
+    if assets.does_asset_exist(CONTROLLER):
+        return assets.load_asset(CONTROLLER)
+    pc = editor.create_blueprint_asset_with_parent(CONTROLLER, u.PlayerController.static_class())
+    if not pc:
+        raise RuntimeError("Could not create " + CONTROLLER)
+    context_type = editor.get_object_reference_type(u.InputMappingContext.static_class())
+    add_variable(pc, "MappingContext", context_type)
+    add_variable(pc, "ActiveMappingContext", context_type)
+    for name in ("RemovePlayerMapping", "RefreshPlayerMapping"):
+        add_function(pc, name)
+    compile_asset(pc)
+    write_graph(pc, CONTROLLER_GRAPH)
+    defaults = u.get_default_object(pc.generated_class())
+    defaults.set_editor_property("MappingContext", context)
+    defaults.set_editor_property("replicates", False)
+    defaults.set_editor_property("replicate_movement", False)
+    save(pc)
+    return pc
+
+
+PLAYER_GRAPH = """
 (fn `RestoreWalkingSpeed`
   (if (> (`self.PreRunWalkSpeed`) 0.0)
     (set `CharacterMovementComponent.MaxWalkSpeed` (`self.CharacterMovement`) (`self.PreRunWalkSpeed`))
     (set `self.PreRunWalkSpeed` 0.0)))
 
-(fn `RemovePlayerMapping`
-  (`self.RestoreWalkingSpeed`)
-  (`self.StopJumping`)
-  (if (`KismetSystemLibrary.IsValid` (`self.InputOwner`))
-    (bind localInput (pcsubsystem `EnhancedInputLocalPlayerSubsystem` (`self.InputOwner`)))
-    (if (`KismetSystemLibrary.IsValid` localInput)
-      (`EnhancedInputSubsystemInterface.RemoveMappingContext` :`self` localInput :`MappingContext` "/Game/Lee_FPS/Input/IMC_Player.IMC_Player"))
-    (set `self.InputOwner` null)))
-
-(fn `ApplyPlayerMapping`
-  (if (and (`self.IsLocallyControlled`) (not (`KismetSystemLibrary.IsValid` (`self.InputOwner`))))
-    (bind pc (cast `PlayerController` (`self.GetController`)))
-    (bind localInput (pcsubsystem `EnhancedInputLocalPlayerSubsystem` pc))
-    (if (`KismetSystemLibrary.IsValid` localInput)
-      (set `self.InputOwner` pc)
-      (`EnhancedInputSubsystemInterface.AddMappingContext` :`self` localInput :`MappingContext` "/Game/Lee_FPS/Input/IMC_Player.IMC_Player" :`Priority` 0))))
-
 (event `self.ReceiveControllerChanged`
-  (`self.RemovePlayerMapping`)
-  (`self.ApplyPlayerMapping`))
-
-(event `self.ReceiveRestarted`
-  (`self.ApplyPlayerMapping`))
+  (`self.RestoreWalkingSpeed`)
+  (`self.StopJumping`))
 
 (event `self.ReceiveEndPlay`
-  (`self.RemovePlayerMapping`))
+  (`self.RestoreWalkingSpeed`)
+  (`self.StopJumping`))
 
 (event `EnhancedInput|/Game/Lee_FPS/Input/Actions/IA_Move`
   (params (ActionValue))
@@ -145,55 +210,61 @@ GRAPH = """
 
 (event `EnhancedInput|/Game/Lee_FPS/Input/Actions/IA_Run`
   (:`Started`
-    (bind movement (`self.CharacterMovement`))
-    (set `self.PreRunWalkSpeed` (`CharacterMovementComponent.MaxWalkSpeed` movement))
-    (set `CharacterMovementComponent.MaxWalkSpeed` movement (`KismetMathLibrary.FMax` (`self.PreRunWalkSpeed`) (`self.RunSpeed`))))
+    (if (<= (`self.PreRunWalkSpeed`) 0.0)
+      (bind movement (`self.CharacterMovement`))
+      (set `self.PreRunWalkSpeed` (`CharacterMovementComponent.MaxWalkSpeed` movement))
+      (set `CharacterMovementComponent.MaxWalkSpeed` movement (`KismetMathLibrary.FMax` (`self.PreRunWalkSpeed`) (`self.RunSpeed`)))))
   (:`Completed` (`self.RestoreWalkingSpeed`))
   (:`Canceled` (`self.RestoreWalkingSpeed`)))
 """
 
 
+def configure_character(bp, run_speed):
+    # Migrate the early character-only setup without rewriting animation and camera graphs.
+    if editor.find_graph(bp, "ApplyPlayerMapping"):
+        original = read_graph(bp)
+        begin = next(entry for entry in original.split("\n\n") if entry.startswith("(event `self.ReceiveBeginPlay`"))
+        begin = begin.replace("\n  (`self.ApplyPlayerMapping`)", "")
+        write_graph(bp, begin + "\n(event `self.ReceiveRestarted` :!delete)")
+        for name in ("ApplyPlayerMapping", "RemovePlayerMapping"):
+            editor.remove_function_graph(bp, name)
+        u.get_default_object(u.BlueprintToolset).call_method("RemoveVariable", (bp, "InputOwner", None))
+
+    new_player = not editor.find_graph(bp, "RestoreWalkingSpeed")
+    if new_player:
+        scalar = editor.get_basic_type_by_name("double")
+        for name in ("PreRunWalkSpeed", "RunSpeed"):
+            add_variable(bp, name, scalar)
+        add_function(bp, "RestoreWalkingSpeed")
+    compile_asset(bp)
+    write_graph(bp, PLAYER_GRAPH)
+    if new_player:
+        u.get_default_object(bp.generated_class()).set_editor_property("RunSpeed", run_speed)
+    save(bp)
+
+
 def configure_input(bp):
-    if not hasattr(u, "BlueprintDslToolset"):
-        raise RuntimeError("Enable BlueprintToolsets for Blueprint authoring in the editor.")
-    tool = u.get_default_object(u.BlueprintDslToolset)
-    path = bp.get_path_name()
-    original = tool.call_method("Read", (path, "", False)).get_editor_property("dsl")
+    """Keep existing editor changes when re-running the test level setup."""
     legacy_handle, legacy = component(bp, "PlayerControls")
-    _, movement = component(bp, "Locomotion")
     if legacy and not isinstance(legacy, u.OSInputComponent):
         raise RuntimeError("Unexpected PlayerControls type")
-    if "EnhancedInput|" in original:
-        raise RuntimeError("Input events are already present. Keep the existing graphs.")
+    direct_input = (not legacy and editor.find_graph(bp, "RestoreWalkingSpeed")
+                    and not editor.find_graph(bp, "ApplyPlayerMapping"))
+    if direct_input and assets.does_asset_exist(CONTROLLER):
+        return assets.load_blueprint_class(CONTROLLER)
+
+    if not hasattr(u, "BlueprintDslToolset"):
+        raise RuntimeError("Enable BlueprintToolsets for Blueprint authoring in the editor.")
     yaw = legacy.get_editor_property("yaw_sensitivity") if legacy else 1.0
     pitch = legacy.get_editor_property("pitch_sensitivity") if legacy else -2.0
-    run_speed = movement.get_editor_property("run_speed")
-    input_assets(yaw, pitch)
-
-    if legacy:
-        owner, _ = component(bp)
-        if subobjects.delete_subobject(owner, legacy_handle, bp) != 1:
-            raise RuntimeError("Could not remove the old PlayerControls binding")
-
-    scalar = editor.get_basic_type_by_name("double")
-    controller = editor.get_object_reference_type(u.PlayerController.static_class())
-    for name, pin in (("InputOwner", controller), ("PreRunWalkSpeed", scalar), ("RunSpeed", scalar)):
-        if not editor.add_member_variable(bp, name, pin):
-            raise RuntimeError("Could not add " + name)
-        editor.set_blueprint_variable_category(bp, name, "Player Input")
-    for name in ("RestoreWalkingSpeed", "RemovePlayerMapping", "ApplyPlayerMapping"):
-        if not editor.add_function_graph(bp, name):
-            raise RuntimeError("Could not create " + name)
-    if not editor.compile_blueprint(bp):
-        raise RuntimeError("Failed to prepare player input")
-
-    begin = "(event `self.ReceiveBeginPlay`"
-    if begin in original:
-        original = original.replace(begin, begin + "\n  (`self.ApplyPlayerMapping`)", 1)
-    else:
-        original += "\n" + begin + " (`self.ApplyPlayerMapping`))\n"
-    tool.call_method("Write", (path, original + GRAPH, ""))
-    if not editor.compile_blueprint(bp):
-        raise RuntimeError("Failed to create player input graph")
-    u.get_default_object(bp.generated_class()).set_editor_property("RunSpeed", run_speed)
-    save(bp)
+    context = input_assets(yaw, pitch)
+    controller = controller_asset(context)
+    if not direct_input:
+        _, movement = component(bp, "Locomotion")
+        speed = movement.get_editor_property("run_speed")
+        if legacy:
+            owner, _ = component(bp)
+            if subobjects.delete_subobject(owner, legacy_handle, bp) != 1:
+                raise RuntimeError("Could not remove the old PlayerControls binding")
+        configure_character(bp, speed)
+    return controller.generated_class()
