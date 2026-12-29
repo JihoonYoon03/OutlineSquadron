@@ -33,7 +33,7 @@ def run(stage, mode):
     for line in log.splitlines():
         if any(s in line for s in ("LogPython: ", "Success -", "Failure -", ": Error:")):
             print(line, flush=True)
-    marker = "BAKE_OK" if mode == "bake" else "VERIFIED "
+    marker = {"bake": "BAKE_OK", "dodge": "DODGE_OK", "verify": "VERIFIED "}[mode]
     if proc.returncode or "LogPython: "+marker not in log:
         raise RuntimeError(log[-2000:])
 
@@ -47,12 +47,19 @@ def prepare(stage):
         path.parent.mkdir(parents=True,exist_ok=True)
         shutil.copyfile(lyra/(name+'.uasset'),path)
         cfg.append(f'+PackageRedirects=(OldName="/Game/{name}",NewName="/Game/{dest}")')
+    actions = Path("Characters/Heroes/Mannequin/Animations/Actions")
+    (content/actions).mkdir(parents=True, exist_ok=True)
+    for direction in ("Left", "Right", "Backward"):
+        dash = actions/f"MM_Dash_{direction}.uasset"
+        shutil.copyfile(lyra/dash, content/dash)
     (stage/'Config').mkdir()
     (stage/'Config/DefaultEngine.ini').write_text('\n'.join(cfg)+'\n')
     for d in ("Characters/UEFN_Mannequin","Characters/UE5_Mannequins"):
         shutil.copytree(gasp/d,content/d,ignore=shutil.ignore_patterns("ExperimentalStateMachineData","MotionMatchingData","Interactions"))
 
     run(stage, "bake")
+    # Read the completed retargeted poses before rewriting bone tracks.
+    run(stage, "dodge")
 
 with tempfile.TemporaryDirectory(dir=root, prefix=".fps-") as folder:
     work = Path(folder)

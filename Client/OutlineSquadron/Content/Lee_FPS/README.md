@@ -3,13 +3,13 @@
 UE 5.9 콘텐츠 브라우저의 /Game/Lee_FPS에서 사용한다.
 
 - Characters/Manny/Meshes에 SKM_Manny와 SK_Mannequin이 있다.
-- Animations/Locomotion에는 Manny로 변환한 GASP 시퀀스 64개가 있다. 기존 이동 동작 32개와 Stop 폴더의 걷기·달리기 정지 동작 32개로 구성된다. RR과 LL이 각각 오른쪽과 왼쪽 이동이다.
+- Animations/Locomotion에는 기본 이동 33개, Stop 폴더의 정지 32개, Dodge 폴더의 회피 8개가 있다. 캐릭터는 이 중 7개를 사용한다. Crouch 폴더에는 원본 외에 이동·자세 전환·회전용 클립 17개가 있고, Slide 폴더에는 웅크리기 복귀 2개를 포함해 슬라이딩 동작 8개가 있다. RR과 LL이 각각 오른쪽과 왼쪽 이동이다.
 - Idle은 서기와 앉기, Crouch는 이동과 자세 전환, Jump는 도약과 낙하 및 착지, Sprint는 전방 질주를 포함한다.
 - Animations/Combat에서 Actions는 발사와 일반 및 가산 재장전, Locomotion/Rifle은 견착과 정조준, AimOffsets는 두 자세의 조준 보정과 포즈를 제공한다.
 
 ## Test 레벨
 
-콘텐츠 브라우저에서 Test를 열고 Play를 누르면 중앙 PlayerStart에서 Manny를 조종한다. 마우스로 시점을 돌리고 WASD로 이동한다. 양쪽 Shift 중 하나를 누르고 있으면 보행 속도 180 cm/s가 달리기 속도 450 cm/s로 바뀐다. Space로 점프한다. 기존 타일 아래의 Lee_Runway는 달리기를 위한 50 m 사각형 바닥이다.
+콘텐츠 브라우저에서 Test를 열고 Play를 누르면 중앙 PlayerStart에서 Manny를 조종한다. 마우스로 시점을 돌리고 WASD로 이동한다. 보행 속도는 180 cm/s다. Shift를 누른 채 정면(W)으로 달리면 600 cm/s, 대각선·좌우·후방으로 달리면 450 cm/s다. 이동 키를 유지하며 Shift를 짧게 눌렀다 떼면 회피한다. C를 누르고 있으면 웅크린다. W와 Shift로 정면을 향해 0.8초 이상 달린 뒤 C를 누르면 정면으로 슬라이딩한다. 그 상태로 C를 유지하면 웅크린 자세로 복귀한다. Space로 점프한다. 기존 타일 아래의 Lee_Runway는 달리기를 위한 50 m 사각형 바닥이다.
 
 ## Enhanced Input
 
@@ -20,7 +20,7 @@ Test의 GameMode Override는 `Blueprints/BP_OSMovementTestGameMode`다. 이 게�
 | 블루프린트 | 역할 |
 |---|---|
 | BP_OSPlayerController | 로컬 플레이어의 Enhanced Input 서브시스템에 캐릭터용 매핑을 등록하고 해제한다. |
-| BP_OSPlayerCharacter | Event Graph에서 아래 네 가지 입력 액션을 직접 받아 이동, 시점 회전, 점프와 달리기를 처리한다. |
+| BP_OSPlayerCharacter | Event Graph에서 이동, 시점 회전, 점프, 달리기, 회피, 웅크리기와 슬라이딩 입력을 직접 처리한다. |
 
 | 액션 | 기본 키 | 처리 방식 |
 |---|---|---|
@@ -28,10 +28,12 @@ Test의 GameMode Override는 `Blueprints/BP_OSMovementTestGameMode`다. 이 게�
 | IA_Look | Mouse XY 2D-Axis | Modifiers → Scalar의 X가 좌우 배율(1), Y가 상하 배율(-2)이다. Y의 부호로 상하 반전을 조절한다. |
 | IA_Jump | Space Bar | 누르면 Jump, 놓거나 취소하면 Stop Jumping을 호출한다. |
 | IA_Run | Left Shift, Right Shift | 누르면 직전 걷기 속도를 저장하고, 놓거나 취소하면 저장한 값으로 복귀한다. |
+| IA_Dodge | Left Shift, Right Shift | 이동 키를 유지하고 Shift를 0.2초 안에 떼면 Tap이 발동해 해당 방향으로 회피한다. |
+| IA_Crouch | C | 누르는 동안 웅크린다. 정면 달리기 조건을 충족한 상태에서 새로 누르면 슬라이딩한다. |
 
 캐릭터용 매핑은 `BP_OSPlayerController → Class Defaults → Player Input → Mapping Context`에서 지정한다. 기본값은 `IMC_Player`다. 컨트롤러는 BeginPlay와 OnPossessedPawnChanged에서 `RefreshPlayerMapping`을 호출한다. 이전에 등록한 매핑만 제거하고, 현재 조종 대상이 Character이면 지정한 매핑을 우선순위 0으로 등록한다. EndPlay에서도 해당 매핑만 해제한다.
 
-캐릭터는 Shift나 Space 입력이 끝나거나 취소될 때 걷기 속도를 복원하거나 점프 입력을 해제한다. 컨트롤러가 바뀌거나 플레이가 끝날 때 두 상태를 모두 초기화한다.
+캐릭터는 Shift나 Space 입력이 끝나거나 취소될 때 걷기 속도를 복원하거나 점프 입력을 해제한다. 컨트롤러가 바뀌거나 플레이가 끝날 때 이동과 점프, 회피, 웅크리기, 슬라이딩 상태를 초기화한다.
 
 ## 플레이어 설정
 
@@ -41,12 +43,49 @@ Test의 GameMode Override는 `Blueprints/BP_OSMovementTestGameMode`다. 이 게�
 |---|---|---|
 | CameraArm | Socket Offset Y, Target Arm Length, Target Offset Z | 65, 320, 64 cm |
 | Locomotion | Walk Speed | 180 cm/s |
-| Class Defaults → Player Input | Run Speed | 450 cm/s |
+| Class Defaults → Player Input | Forward Run Speed, Run Speed | 정면 600 cm/s, 나머지 7방향 450 cm/s |
+| Class Defaults → Crouch | Crouch Speed | 160 cm/s |
+| Class Defaults → Slide | Slide Run Seconds, Slide Speed, Slide Braking | 0.8초, 720 cm/s, 540 cm/s² |
+| Class Defaults → Dodge | Roll Distance, Side Hop Distance, Back Hop Distance | 437.5, 312.5, 275 cm |
 | CharacterMovement | Jump Z Velocity, Air Control, Gravity Scale | 1000 cm/s, 0.35, 1.4 |
 | CharacterMovement | Use Separate Braking Friction, Braking Friction, Braking Deceleration Walking | 켬, 0, 1420 cm/s² |
 | MovementAnimation | Idle, Walking, Running, Takeoff, Fall, Landing | GASP 리타기팅 클립 |
 
-걷기와 달리기 배열은 앞에서 시계 방향으로 F, FR, RR, BR, B, BL, LL, FL 순서다. Shift로 적용하는 속도는 BP의 Run Speed에서 바꾼다. Locomotion의 Run Speed는 기존 C++ 애니메이션의 걷기·달리기 구분에 쓰인다.
+걷기와 달리기 배열은 앞에서 시계 방향으로 F, FR, RR, BR, B, BL, LL, FL 순서다. 정면 달리기에는 기존 정면 클립의 재생 시간을 약 2.17초로 조정한 `M_OS_Run_Fast_F`를 사용한다. Shift를 유지한 채 방향을 바꾸면 `RefreshRunSpeed`가 정면 입력에만 Forward Run Speed를 적용하고 다른 방향에는 Run Speed를 적용한다. Locomotion의 Run Speed는 기존 C++ 애니메이션의 걷기·달리기 구분에 쓰인다.
+
+## 8방향 회피
+
+이동 방향을 유지한 채 왼쪽 또는 오른쪽 Shift를 짧게 누른다. Shift를 0.2초 이상 유지하면 놓을 때 회피하지 않는다. 방향 입력이 없으면 회피하지 않는다. 회피를 시작할 때 방향을 고정한다. 마우스로 시점을 돌려도 회피 경로는 유지된다. 회피 중에도 이동 키를 계속 읽는다. 점프와 추가 회피는 동작 종료 후 다시 받는다.
+
+| 이동 키 | 동작 | 평지 목표 거리 | 동작 시간 |
+|---|---|---|---|
+| W, W+A, W+D | 정면 또는 전방 대각선 구르기 | 437.5 cm | 0.875초 |
+| A, D | 좌우로 낮게 뛰기 | 312.5 cm | 0.625초 |
+| S | 양발로 뒤로 뛰기 (`M_OS_Hop_B`) | 275 cm | 0.625초 |
+| S+A | 오른발로 밀고 왼발부터 착지 (`M_OS_Hop_BL`) | 275 cm | 0.625초 |
+| S+D | 왼발로 밀고 오른발부터 착지 (`M_OS_Hop_BR`) | 275 cm | 0.625초 |
+
+`BP_OSPlayerCharacter`의 `ChooseDodgeDirection`은 이동 입력을 45도 단위로 나누고, 대각선에도 같은 길이의 방향 벡터를 사용한다. `DodgeClips`는 구르기 왼발·오른발, 좌우 대시, 직후방·좌후방·우후방 점프 순서다. 기존 `MM_Dash_Backward`는 보관하고 캐릭터의 회피 목록에서 제외했다. 좌우·후방 회피는 대각선을 포함해 캐릭터 정면을 바라본다. 머리와 두 목뼈의 회전을 대기 자세에 맞췄다. 전방 대각선 구르기는 몸을 접는 동안만 메시를 돌리고 일어날 때 정면을 바라본다.
+
+`HandleGroundStop`에서 회피를 정지 동작보다 먼저 처리하고 `ABP_OSStopPostProcess`의 DefaultSlot에서 동작을 블렌딩한다. 구르기는 지상 속도와 임시 감속값을 사용한다. 점프 회피는 0.125초 후 `LaunchCharacter`로 도약한다. 기본 중력 배율 1.4에서 높이 약 10 cm를 유지하기 위해 회피 중에는 중력을 원래 값의 64%로 낮추고 수직 속도를 134.4 cm/s로 설정한다. 착지하거나 회피 이동이 끝나면 기존 중력 배율을 복원한다. 표의 목표 거리는 회피 자체의 이동량이며 지형, 충돌, 이어지는 이동 입력에 따라 실제 거리는 달라진다.
+
+회피를 시작할 때 이동 속도를 초기화하지 않는다. 점프 회피는 도약 직전까지 이동을 허용하며, 착지하면 현재 WASD 방향과 Shift 상태에 맞춰 걷기 또는 달리기로 이어진다. 구르기는 마지막 0.1초부터 이동할 수 있다. 이동 키를 누르고 있으면 대기 자세를 건너뛰고 회피 종료 시 수평 속도를 유지한다.
+
+## 웅크리기
+
+지상에서 C를 누르고 있으면 웅크리고, 놓으면 일어선다. 천장이 낮아 캡슐을 펼 수 없으면 낮은 자세를 유지하다가 공간이 생기면 일어선다. 웅크린 동안에는 점프와 Shift 회피를 시작하지 않는다.
+
+- 이동 키를 놓으면 마지막으로 향하던 방향으로 웅크려 대기한다.
+- W, A, D와 앞 대각선은 정면을 보며 이동한다. S는 180도, S+A와 S+D는 각각 왼쪽과 오른쪽으로 135도 돌아서 전진한다. 메시만 회전하므로 카메라와 이동 입력 기준은 유지된다.
+- `UpdateLow`가 자세를 갱신하고 `StartLowTurn`이 회전 각도와 발 위치에 맞춰 동작을 고른다. `PlayLowPose`는 `Crouch Clips`의 대기·이동 6개, 진입·해제 2개, 회전 10개, 슬라이딩 복귀 2개를 DefaultSlot에서 0.12초 동안 블렌딩한다.
+
+## 슬라이딩
+
+지상에서 W와 Shift를 유지해 정면으로 0.8초 이상 달린 뒤 C를 누른다. 좌우 입력이 없고 실제 수평 속도가 210 cm/s를 넘으며 진행 방향이 캐릭터 정면에서 22.5도 이내일 때만 시간을 누적한다. 대각선·측면·후방으로 전환하거나 달리기를 멈추면 누적 시간이 초기화된다. 조건을 채우기 전에 C를 누르면 웅크린다. 누른 채로 시간이 지나도 슬라이딩이 시작되지 않는다.
+
+`BP_OSPlayerCharacter`는 `HandleGroundStop`의 이동 갱신 이벤트에서 시간을 계산한다. 시작할 때 캐릭터가 바라보는 정면으로 미끄러지며 감속한다. 발 높이에 따라 왼발 또는 오른발 진입 동작을 고르고, 캡슐 반높이를 96 cm에서 48 cm로 낮춘다. 카메라가 갑자기 움직이지 않도록 CameraArm의 Target Offset을 보정한다.
+
+일반적으로 약 0.7초에 복귀 동작을 선택한다. C를 유지하면 일어서지 않고 웅크린 대기 또는 이동으로 이어진다. 그 전에 C를 놓으면 현재 입력에 따라 서기·걷기·달리기로 복귀한다. 서서 복귀하는 전체 동작은 약 1.2초다. 천장이 낮으면 캡슐을 펼 수 있을 때까지 웅크린다. 공중에 뜨거나 조종 대상이 바뀌면 슬라이딩을 해제한다.
 
 ## 8방향 정지
 
@@ -62,7 +101,9 @@ Test의 GameMode Override는 `Blueprints/BP_OSMovementTestGameMode`다. 이 게�
 
 ## 재생성
 
-`setup_test.py`는 `setup_input.py`로 컨트롤러의 매핑 관리와 캐릭터의 입력 이벤트를 구성하고 Test 전용 게임 모드에 연결한다. 최초 생성에는 UE 에디터의 BlueprintToolsets 플러그인을 사용한다. 이미 연결된 BP는 다시 작성하지 않는다. 일반 플레이에는 스크립트 실행이 필요 없다.
+`setup_test.py`는 `setup_input.py`로 컨트롤러의 매핑 관리와 캐릭터의 입력 이벤트를 구성하고 Test 전용 게임 모드에 연결한다. 최초 생성에는 UE 에디터의 BlueprintToolsets 플러그인을 사용한다. 이미 웅크리기까지 연결된 캐릭터 BP는 다시 작성하지 않는다. 일반 플레이에는 스크립트 실행이 필요 없다.
+
+`import_fps.py`와 `bake.py`는 GASP의 FootOut 슬라이딩에서 진입 2개, 유지 1개, 복귀 5개를 추출하고 루트 이동을 제거한다. 웅크리기 이동과 자세 전환은 기존 Manny용 클립을 가공하고, 회전과 슬라이딩의 웅크리기 복귀는 GASP에서 리타기팅한다. `bake_in_place`에서 루트 이동과 회전을 제거해 이동 컴포넌트와 메시 회전이 동작에 중복 적용되지 않도록 한다. GASP 착지 시퀀스를 Manny에 리타기팅한 뒤 1.0~2.1초의 구르기 구간을 추출한다. Lyra 대시 3개는 발의 지면 여유만큼 골반과 IK 루트의 상승량을 줄인다. 후방 회피 3개는 GASP의 후방 및 양쪽 측면 점프에서 도약과 착지를 디딤발에 맞춰 합성한다. 30 fps로 만든 1초 클립을 1.6배속으로 재생한다. 각 클립은 6프레임에 도약하고 21프레임에 착지하며, 실제 위치 이동은 CharacterMovement가 담당한다.
 
 Outline Squadron 에디터를 닫고 이 폴더에서 PowerShell로 실행한다. UE_ROOT는 Engine 폴더의 상위 폴더, LYRA_ROOT와 GASP_ROOT는 각각 uproject 파일이 있는 폴더로 설정한다.
 
