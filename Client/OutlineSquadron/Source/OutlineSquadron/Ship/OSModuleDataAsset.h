@@ -67,6 +67,14 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Visual")
 	TObjectPtr<UStaticMesh> DestroyedMesh;
 
+	/** Optional local offset to align asymmetric/off-center 3D models cleanly inside GridSize cells. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Visual")
+	FVector MeshVisualOffset = FVector::ZeroVector;
+
+	/** Optional scale multiplier for imported 3D module meshes (default 1,1,1). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Visual")
+	FVector MeshVisualScale = FVector::OneVector;
+
 	/** Returns the grid footprint after applying discrete 90-degree Z-axis rotation steps. */
 	UFUNCTION(BlueprintPure, Category = "Ship|Module")
 	FIntVector GetRotatedGridSize(uint8 YawSteps) const;

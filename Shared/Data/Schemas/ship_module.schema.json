@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Outline Squadron Ship Module Master Data Schema v1",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "id",
+      "displayName",
+      "category",
+      "manufacturer",
+      "tier",
+      "gridSize",
+      "mass",
+      "maxHP",
+      "powerGeneration",
+      "powerConsumption",
+      "localThrustDirection",
+      "thrustForce",
+      "cargoCapacity"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "id": { "type": "string", "minLength": 1 },
+      "displayName": { "type": "string", "minLength": 1 },
+      "category": {
+        "type": "string",
+        "enum": [
+          "Generator",
+          "Thruster",
+          "Weapon",
+          "Storage",
+          "Utility",
+          "Armor",
+          "Interior",
+          "Docking"
+        ]
+      },
+      "manufacturer": {
+        "type": "string",
+        "enum": ["Balanced", "Heavy", "Light", "RapidFire", "HighImpact"]
+      },
+      "tier": { "type": "integer", "minimum": 1, "maximum": 5 },
+      "gridSize": {
+        "type": "object",
+        "required": ["x", "y", "z"],
+        "additionalProperties": false,
+        "properties": {
+          "x": { "type": "integer", "minimum": 1, "maximum": 8 },
+          "y": { "type": "integer", "minimum": 1, "maximum": 8 },
+          "z": { "type": "integer", "minimum": 1, "maximum": 8 }
+        }
+      },
+      "mass": { "type": "number", "exclusiveMinimum": 0 },
+      "maxHP": { "type": "number", "exclusiveMinimum": 0 },
+      "powerGeneration": { "type": "number", "minimum": 0 },
+      "powerConsumption": { "type": "number", "minimum": 0 },
+      "localThrustDirection": {
+        "type": "object",
+        "required": ["x", "y", "z"],
+        "additionalProperties": false,
+        "properties": {
+          "x": { "type": "number", "minimum": -1, "maximum": 1 },
+          "y": { "type": "number", "minimum": -1, "maximum": 1 },
+          "z": { "type": "number", "minimum": -1, "maximum": 1 }
+        }
+      },
+      "thrustForce": { "type": "number", "minimum": 0 },
+      "cargoCapacity": { "type": "number", "minimum": 0 }
+    }
+  }
+}

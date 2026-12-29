@@ -33,6 +33,30 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Ship|Builder")
 	const UOSModuleDataAsset* FindModuleData(FName ModuleId) const;
 
+	/** Returns all registered ModuleIds in catalog registration order. */
+	UFUNCTION(BlueprintPure, Category = "Ship|Builder")
+	void GetRegisteredModuleIds(TArray<FName>& OutModuleIds) const;
+
+	/** Returns how many modules are currently placed. */
+	UFUNCTION(BlueprintPure, Category = "Ship|Builder")
+	int32 GetPlacedModuleCount() const { return PlacedDataMap.Num(); }
+
+	/** Looks up a spawned module actor by PlacementId (used for damage sync and unit tests). */
+	UFUNCTION(BlueprintPure, Category = "Ship|Builder")
+	AOSModuleActor* FindModuleActorById(int32 PlacementId) const;
+
+	/** Computes the grid cell inside (bInsideCell=true) or adjacent outside (false) a hit face. */
+	UFUNCTION(BlueprintPure, Category = "Ship|Grid")
+	FIntVector ComputeCellFromHit(const FVector& HitLocation, const FVector& HitNormal, bool bInsideCell) const;
+
+	/** Computes a multi-cell-safe GridOrigin snapped flush against the hit surface face. */
+	UFUNCTION(BlueprintPure, Category = "Ship|Grid")
+	FIntVector ComputeSnapOriginFromHit(const FVector& HitLocation, const FVector& HitNormal, FName ModuleId, uint8 YawSteps) const;
+
+	/** Returns the fallback cube mesh used for graybox prototyping. */
+	UFUNCTION(BlueprintPure, Category = "Ship|Builder")
+	UStaticMesh* GetFallbackCubeMesh() const { return FallbackCubeMesh.Get(); }
+
 	/** Validates whether a module can be placed at GridOrigin with YawSteps. */
 	UFUNCTION(BlueprintPure, Category = "Ship|Builder")
 	bool CanPlaceModule(FName ModuleId, FIntVector GridOrigin, uint8 YawSteps, FString& OutFailReason) const;
@@ -40,6 +64,18 @@ public:
 	/** Attempts to place and spawn a module on the grid. Returns PlacementId on success, INDEX_NONE on failure. */
 	UFUNCTION(BlueprintCallable, Category = "Ship|Builder")
 	int32 TryPlaceModule(FName ModuleId, FIntVector GridOrigin, uint8 YawSteps, FString& OutFailReason);
+
+	/** Computes the build-space center (Y=0 plane) mirrored GridOrigin and YawSteps for a placement. */
+	UFUNCTION(BlueprintPure, Category = "Ship|Grid")
+	void ComputeMirroredPlacement(FName ModuleId, FIntVector GridOrigin, uint8 YawSteps, FIntVector& OutMirrorOrigin, uint8& OutMirrorYawSteps) const;
+
+	/** Returns true if a module placed at GridOrigin overlaps with its own Y=0 mirrored footprint. */
+	UFUNCTION(BlueprintPure, Category = "Ship|Grid")
+	bool DoesPlacementOverlapMirror(FName ModuleId, FIntVector GridOrigin, uint8 YawSteps) const;
+
+	/** Places a module and, when non-overlapping and valid, its Y=0 build-space mirror simultaneously. Returns number placed (0, 1, or 2). */
+	UFUNCTION(BlueprintCallable, Category = "Ship|Builder")
+	int32 TryPlaceModuleMirrored(FName ModuleId, FIntVector GridOrigin, uint8 YawSteps, int32& OutPrimaryId, int32& OutMirrorId, FString& OutFailReason);
 
 	/** Removes a placed module by PlacementId. */
 	UFUNCTION(BlueprintCallable, Category = "Ship|Builder")
@@ -49,9 +85,48 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Ship|Builder")
 	bool RemoveModuleAtCell(FIntVector CellCoord);
 
+	/** Removes the module at CellCoord and also its Y=0 mirrored counterpart if present. Returns number removed (0, 1, or 2). */
+	UFUNCTION(BlueprintCallable, Category = "Ship|Builder")
+	int32 RemoveModuleAtCellMirrored(FIntVector CellCoord);
+
+	/** Shifts the entire assembled ship by GridDelta cells if all modules remain inside build bounds. */
+	UFUNCTION(BlueprintCallable, Category = "Ship|Builder")
+	bool ShiftAllModules(FIntVector GridDelta, FString& OutFailReason);
+
+	/** Computes the axis-aligned bounding box (min/max occupied cell coordinates) of the entire ship. */
+	UFUNCTION(BlueprintPure, Category = "Ship|Grid")
+	bool GetShipGridBounds(FIntVector& OutMinCell, FIntVector& OutMaxCell) const;
+
+	/** Shifts the entire ship so the center of its enclosing bounding rectangle aligns with hangar center (0, 0). Set bCenterZ=true to also center Z. */
+	UFUNCTION(BlueprintCallable, Category = "Ship|Builder")
+	bool CenterShipInGrid(FString& OutFailReason, bool bCenterZ = false);
+
 	/** Destroys all spawned modules and resets the grid state. */
 	UFUNCTION(BlueprintCallable, Category = "Ship|Builder")
 	void ClearAllModules();
+
+	/** Reverts the last ship-editing action (place, mirror place, delete, shift, center, clear). */
+	UFUNCTION(BlueprintCallable, Category = "Ship|History")
+	bool Undo();
+
+	/** Re-applies the last undone ship-editing action. */
+	UFUNCTION(BlueprintCallable, Category = "Ship|History")
+	bool Redo();
+
+	UFUNCTION(BlueprintPure, Category = "Ship|History")
+	bool CanUndo() const { return UndoStack.Num() > 0; }
+
+	UFUNCTION(BlueprintPure, Category = "Ship|History")
+	bool CanRedo() const { return RedoStack.Num() > 0; }
+
+	UFUNCTION(BlueprintPure, Category = "Ship|History")
+	int32 GetUndoCount() const { return UndoStack.Num(); }
+
+	UFUNCTION(BlueprintPure, Category = "Ship|History")
+	int32 GetRedoCount() const { return RedoStack.Num(); }
+
+	UFUNCTION(BlueprintCallable, Category = "Ship|History")
+	void ClearUndoHistory();
 
 	/** Recomputes mass, power budget, directional thrust, HP, cargo, and size class from intact modules. */
 	UFUNCTION(BlueprintCallable, Category = "Ship|Builder")
@@ -83,6 +158,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Ship|Builder")
 	float GetGridCellSize() const { return GridCellSize; }
 
+	UFUNCTION(BlueprintPure, Category = "Ship|Builder")
+	int32 GetMaxGridExtent() const { return MaxGridExtent; }
+
 	UPROPERTY(BlueprintAssignable, Category = "Ship|Builder")
 	FOSOnShipStatsUpdated OnShipStatsUpdated;
 
@@ -103,6 +181,10 @@ protected:
 	/** Half-extent limit of the buildable grid in each axis (-MaxGridExtent .. +MaxGridExtent). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ship|Grid", meta = (ClampMin = "2", ClampMax = "64"))
 	int32 MaxGridExtent = 16;
+
+	/** Maximum number of undo/redo snapshots retained in memory. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ship|History", meta = (ClampMin = "1", ClampMax = "500"))
+	int32 MaxUndoHistory = 100;
 
 	/** When true, modules after the first must touch at least one face of an existing module. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ship|Grid")
@@ -129,6 +211,8 @@ private:
 	bool IsCellWithinBounds(const FIntVector& Cell) const;
 	bool HasAdjacentOccupiedCell(const TArray<FIntVector>& CandidateCells) const;
 	int32 PlaceModuleInternal(const UOSModuleDataAsset* ModuleData, const FOSModulePlacement& Placement);
+	void PushUndoSnapshot();
+	bool RestoreBlueprintSnapshotInternal(const FOSShipBlueprintData& Snapshot, FString& OutError);
 
 	UFUNCTION()
 	void HandleModuleDestroyed(AOSModuleActor* DestroyedModule);
@@ -144,6 +228,10 @@ private:
 
 	UPROPERTY()
 	TMap<int32, TObjectPtr<AOSModuleActor>> SpawnedModuleActors;
+
+	TArray<FOSShipBlueprintData> UndoStack;
+	TArray<FOSShipBlueprintData> RedoStack;
+	bool bSuppressUndoRecording = false;
 
 	int32 NextPlacementId = 1;
 };

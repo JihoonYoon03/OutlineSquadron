@@ -4,7 +4,18 @@
 #include "Components/StaticMeshComponent.h"
 #include "Core/OSLog.h"
 #include "Engine/StaticMesh.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
 #include "Ship/OSModuleDataAsset.h"
+#include "UObject/ConstructorHelpers.h"
+
+namespace
+{
+	UMaterialInterface* LoadBasicShapeMaterial()
+	{
+		return LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+	}
+}
 
 AOSModuleActor::AOSModuleActor()
 {
@@ -17,6 +28,22 @@ AOSModuleActor::AOSModuleActor()
 	MeshComponent = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("MeshComponent"));
 	MeshComponent->SetupAttachment(SceneRoot);
 	MeshComponent->SetCollisionProfileName(TEXT("BlockAllDynamic"));
+}
+
+FLinearColor AOSModuleActor::GetCategoryDebugColor(EOSModuleCategory Category)
+{
+	switch (Category)
+	{
+	case EOSModuleCategory::Interior:  return FLinearColor(0.15f, 0.40f, 0.92f, 1.0f); // Blue (Cockpit)
+	case EOSModuleCategory::Generator: return FLinearColor(0.96f, 0.65f, 0.05f, 1.0f); // Amber (Power)
+	case EOSModuleCategory::Thruster:  return FLinearColor(0.92f, 0.22f, 0.22f, 1.0f); // Red (Thruster)
+	case EOSModuleCategory::Weapon:    return FLinearColor(0.98f, 0.45f, 0.10f, 1.0f); // Orange (Weapon)
+	case EOSModuleCategory::Storage:   return FLinearColor(0.08f, 0.72f, 0.50f, 1.0f); // Emerald (Cargo)
+	case EOSModuleCategory::Utility:   return FLinearColor(0.05f, 0.72f, 0.84f, 1.0f); // Cyan (Utility)
+	case EOSModuleCategory::Docking:   return FLinearColor(0.55f, 0.36f, 0.96f, 1.0f); // Violet (Docking)
+	case EOSModuleCategory::Armor:
+	default:                           return FLinearColor(0.38f, 0.44f, 0.52f, 1.0f); // Slate Gray (Armor)
+	}
 }
 
 void AOSModuleActor::InitializeFromData(
@@ -38,11 +65,13 @@ void AOSModuleActor::InitializeFromData(
 	MaxHP = FMath::Max(1.0f, ModuleData->MaxHP);
 	CurrentHP = MaxHP;
 	bIsDestroyed = false;
+	DynamicMaterial = nullptr;
 
 	if (ModuleData->ModuleMesh)
 	{
 		MeshComponent->SetStaticMesh(ModuleData->ModuleMesh);
-		MeshComponent->SetRelativeScale3D(FVector::OneVector);
+		MeshComponent->SetRelativeLocation(ModuleData->MeshVisualOffset);
+		MeshComponent->SetRelativeScale3D(ModuleData->MeshVisualScale);
 	}
 	else if (FallbackCubeMesh)
 	{
@@ -54,6 +83,16 @@ void AOSModuleActor::InitializeFromData(
 			FMath::Max(1, ModuleData->GridSize.Z));
 		const float UnitScale = (GridCellSize / 100.0f) * 0.96f;
 		MeshComponent->SetRelativeScale3D(FVector(Size.X * UnitScale, Size.Y * UnitScale, Size.Z * UnitScale));
+
+		if (UMaterialInterface* BaseMat = LoadBasicShapeMaterial())
+		{
+			DynamicMaterial = UMaterialInstanceDynamic::Create(BaseMat, this);
+			if (DynamicMaterial)
+			{
+				MeshComponent->SetMaterial(0, DynamicMaterial);
+				ApplyTintColor(GetCategoryDebugColor(ModuleData->Category));
+			}
+		}
 	}
 }
 
@@ -113,5 +152,20 @@ void AOSModuleActor::UpdateVisualForDamageState()
 	else if (!bIsDestroyed && ModuleData->ModuleMesh)
 	{
 		MeshComponent->SetStaticMesh(ModuleData->ModuleMesh);
+	}
+	else if (DynamicMaterial)
+	{
+		const FLinearColor TargetColor = bIsDestroyed
+			? FLinearColor(0.08f, 0.08f, 0.09f, 1.0f)
+			: GetCategoryDebugColor(ModuleData->Category);
+		ApplyTintColor(TargetColor);
+	}
+}
+
+void AOSModuleActor::ApplyTintColor(const FLinearColor& Color)
+{
+	if (DynamicMaterial)
+	{
+		DynamicMaterial->SetVectorParameterValue(TEXT("Color"), Color);
 	}
 }

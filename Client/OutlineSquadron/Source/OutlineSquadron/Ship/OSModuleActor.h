@@ -5,6 +5,7 @@
 #include "Ship/OSShipTypes.h"
 #include "OSModuleActor.generated.h"
 
+class UMaterialInstanceDynamic;
 class UOSModuleDataAsset;
 class USceneComponent;
 class UStaticMesh;
@@ -44,6 +45,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Ship|Module")
 	const FOSModulePlacement& GetPlacement() const { return Placement; }
 
+	/** Updates cached GridOrigin when the parent ship builder shifts the entire ship. */
+	void UpdateGridOrigin(FIntVector NewGridOrigin) { Placement.GridOrigin = NewGridOrigin; }
+
 	UFUNCTION(BlueprintPure, Category = "Ship|Module")
 	int32 GetPlacementId() const { return Placement.PlacementId; }
 
@@ -55,6 +59,10 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Ship|Module")
 	bool IsDestroyed() const { return bIsDestroyed; }
+
+	/** Returns a distinct graybox debug color for each module category. */
+	UFUNCTION(BlueprintPure, Category = "Ship|Module")
+	static FLinearColor GetCategoryDebugColor(EOSModuleCategory Category);
 
 	UPROPERTY(BlueprintAssignable, Category = "Ship|Module")
 	FOSOnModuleDestroyed OnModuleDestroyed;
@@ -86,4 +94,8 @@ protected:
 
 private:
 	void UpdateVisualForDamageState();
+	void ApplyTintColor(const FLinearColor& Color);
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> DynamicMaterial;
 };

@@ -21,9 +21,16 @@ FVector UOSModuleDataAsset::GetShipThrustDirection(uint8 YawSteps) const
 		return FVector::ZeroVector;
 	}
 
-	const float YawDegrees = static_cast<float>(YawSteps & 3) * 90.0f;
-	const FVector Rotated = LocalThrustDirection.RotateAngleAxis(YawDegrees, FVector::UpVector);
-	return Rotated.GetSafeNormal();
+	// Exact orthogonal 90-degree Z-axis rotation to avoid floating-point cos(90 deg) residual drift.
+	const FVector N = LocalThrustDirection.GetSafeNormal();
+	switch (static_cast<uint8>(YawSteps & 3))
+	{
+	case 1:  return FVector(-N.Y, N.X, N.Z);  // +90 deg Yaw (+X -> +Y)
+	case 2:  return FVector(-N.X, -N.Y, N.Z); // +180 deg Yaw (+X -> -X)
+	case 3:  return FVector(N.Y, -N.X, N.Z);  // +270 deg Yaw (+X -> -Y)
+	case 0:
+	default: return N;
+	}
 }
 
 FPrimaryAssetId UOSModuleDataAsset::GetPrimaryAssetId() const
