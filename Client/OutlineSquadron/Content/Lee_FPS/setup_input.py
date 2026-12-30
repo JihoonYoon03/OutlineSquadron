@@ -39,7 +39,7 @@ def asset_at(folder, name, cls, factory):
 
 def input_assets(yaw, pitch):
     actions = {}
-    for name in ("Move", "Look", "Run", "Jump", "Dodge", "Crouch", "FirstPerson"):
+    for name in ("Move", "Look", "Run", "Jump", "Dodge", "Crouch", "FirstPerson", "ToggleRifle"):
         action, created = asset_at(ACTIONS, "IA_" + name, u.InputAction, u.InputAction_Factory)
         kind = u.InputActionValueType.AXIS2D if name in ("Move", "Look") else u.InputActionValueType.BOOLEAN
         if created:
@@ -110,6 +110,10 @@ def input_assets(yaw, pitch):
     if not any(m.get_editor_property("action") == first_person
                and m.get_editor_property("key").export_text() == "RightMouseButton" for m in bindings):
         bind("FirstPerson", "RightMouseButton")
+    if not any(m.get_editor_property("action") == actions["ToggleRifle"] for m in bindings):
+        if any(m.get_editor_property("key").export_text() == "One" for m in bindings):
+            raise RuntimeError("1 is already assigned in IMC_Player")
+        bind("ToggleRifle", "One")
     dodge = actions["Dodge"]
     if not dodge.get_editor_property("triggers"):
         tap = u.InputTriggerTap(outer=dodge)
@@ -1083,6 +1087,140 @@ def upgrade_view(bp):
     save(bp)
 
 
+RIFLE = ROOT + "/Weapons/Bullpup/BP_OSBullpupRifle"
+RIFLE_EVENT = """(event `EnhancedInput|/Game/Lee_FPS/Input/Actions/IA_ToggleRifle`
+  (params (ActionValue))
+  (:`Started` (`OSRifleCarryComponent.ToggleRifle` (`self.RifleCarry`))))"""
+
+
+def add_mesh_socket(mesh, name, bone, local):
+    """Create a mesh-only socket without overwriting an artist's adjustments."""
+    existing = mesh.find_socket(name)
+    if existing:
+        if str(existing.bone_name) != bone:
+            raise RuntimeError(name + " must be on " + bone)
+        return False
+    socket = u.SkeletalMeshSocket(outer=mesh)
+    socket.set_socket_parent(mesh, bone)
+    socket.set_socket_local_transform(local)
+    mesh.add_socket(socket)
+    if not mesh.rename_socket(socket.socket_name, name) or not mesh.find_socket(name):
+        raise RuntimeError("Could not add " + name + " to " + mesh.get_path_name())
+    return True
+
+
+def bullpup_sockets(model):
+    manny = assets.load_asset(ROOT + "/Characters/Manny/Meshes/SKM_Manny")
+    # The previous hand_r attachment transform now lives on Manny's socket.
+    grip = u.Transform()
+    grip.translation = u.Vector(-7.945, 1.616, 1.245)
+    grip.rotation = u.Quat(-0.01895226, 0.09888519, -0.63524792, -0.76571705)
+    grip.scale3d = u.Vector(1, 1, 1)
+    added_mount = add_mesh_socket(manny, "WeaponSocket", "hand_r", grip)
+    if added_mount:
+        save(manny)
+
+    # Socket positions below are measured in mesh space. The FBX root is rotated.
+    component = u.SkeletalMeshComponent()
+    component.set_skeletal_mesh_asset(model)
+    root = component.get_ref_pose_transform(0)
+    if str(component.get_bone_name(0)) != "root":
+        raise RuntimeError("Unexpected bullpup root")
+
+    def add(name, xyz, rotation):
+        target = u.Transform()
+        target.translation = u.Vector(*xyz)
+        target.rotation = rotation
+        target.scale3d = u.Vector(1, 1, 1)
+        return add_mesh_socket(model, name, "root", target.make_relative(root))
+
+    # X forward on the sockets, +Y down the barrel in this mesh.
+    forward = u.Rotator(yaw=90).quaternion()
+    changed = add("MuzzleSocket", (0, 32.75, 7.37), forward)
+    changed |= add("ADSSocket", (0, -6.0, 15.85), forward)
+    if not model.find_socket("LeftHandSocket"):
+        # Use the wrist orientation of the pose used to bake the support grip.
+        idle = assets.load_asset(ROOT + "/Animations/Combat/Locomotion/Rifle/MM_Rifle_Idle_Hipfire")
+        ap = u.AnimPoseExtensions
+        pose = ap.get_anim_pose_at_time(idle, .9 * idle.get_play_length(), u.AnimPoseEvaluationOptions())
+        chest = ap.get_bone_pose(pose, "spine_05", u.AnimPoseSpaces.WORLD)
+        wrist = ap.get_bone_pose(pose, "hand_l", u.AnimPoseSpaces.WORLD)
+        neutral = u.Transform()
+        neutral.rotation = u.Quat(0, -0.70710678, 0, 0.70710678)
+        rotation = (wrist.make_relative(chest) * neutral).rotation
+        changed |= add("LeftHandSocket", (8, 12.8, 4.15), rotation)
+    if changed:
+        save(model)
+    return added_mount
+
+
+def rifle_blueprint():
+    model = assets.load_asset(ROOT + "/Weapons/Bullpup/mesh/SKEL_assault_rifle_bullpup")
+    if not model:
+        raise RuntimeError("Missing bullpup skeletal mesh")
+    added_mount = bullpup_sockets(model)
+    created = not assets.does_asset_exist(RIFLE)
+    if created:
+        bp = editor.create_blueprint_asset_with_parent(RIFLE, u.OSWeaponBase.static_class())
+        compile_asset(bp)
+    else:
+        bp = assets.load_asset(RIFLE)
+    actor = u.get_default_object(bp.generated_class())
+    if not created and not added_mount:
+        return bp.generated_class()
+    if created:
+        mesh = actor.get_editor_property("weapon_mesh")
+        mesh.set_skeletal_mesh_asset(model)
+        mesh.set_collision_enabled(u.CollisionEnabled.NO_COLLISION)
+    actor.set_editor_property("hand_socket", "WeaponSocket")
+    actor.set_editor_property("grip_offset", u.Transform())
+    actor.set_editor_property("muzzle_socket", "MuzzleSocket")
+    actor.set_editor_property("muzzle_offset", u.Vector(0, 32.75, 7.37))
+    save(bp)
+    return bp.generated_class()
+
+
+def configure_rifle(bp):
+    pose = u.OSRiflePose
+    labels = ("Draw", "Idle", "Walk", "Run", "Stop", "Jump", "Fall", "Land",
+              "Crouch", "CrouchWalk", "Slide", "Roll", "Hop")
+    clips = {getattr(pose, name.replace("CrouchWalk", "Crouch_Walk").upper()):
+             assets.load_asset(ROOT + "/Animations/Combat/Carry/M_OS_Bullpup_" + name)
+             for name in labels}
+    if not all(clips.values()):
+        raise RuntimeError("Missing rifle arm layers")
+    rifle = rifle_blueprint()
+    post = assets.load_asset(BLUEPRINTS + "/ABP_OSStopPostProcess")
+    if not isinstance(u.get_default_object(post.generated_class()), u.OSRifleAnimInstance):
+        editor.reparent_blueprint(post, u.OSRifleAnimInstance.static_class())
+        compile_asset(post)
+        if not isinstance(u.get_default_object(post.generated_class()), u.OSRifleAnimInstance):
+            raise RuntimeError("Unexpected post-process parent")
+        save(post)
+    if not component(bp, "RifleCarry")[1]:
+        owner, _ = component(bp)
+        params = u.AddNewSubobjectParams(parent_handle=owner, new_class=u.OSRifleCarryComponent.static_class(),
+                                         blueprint_context=bp)
+        handle, reason = subobjects.add_new_subobject(params)
+        if not data.is_handle_valid(handle) or not subobjects.rename_subobject(handle, u.Text("RifleCarry")):
+            raise RuntimeError("Cannot add RifleCarry: " + str(reason))
+        compile_asset(bp)
+    write_graph(bp, RIFLE_EVENT)
+    actor = u.get_default_object(bp.generated_class())
+    actions = {seq: pose.STOP for seq in actor.get_editor_property("StopClips")}
+    for i, seq in enumerate(actor.get_editor_property("DodgeClips")):
+        actions[seq] = pose.ROLL if i < 2 else pose.HOP
+    for seq in actor.get_editor_property("SlideClips"):
+        actions[seq] = pose.SLIDE
+    for i, seq in enumerate(actor.get_editor_property("CrouchClips")):
+        actions[seq] = pose.CROUCH if i in (0, 6, 7, 18) else pose.CROUCH_WALK
+    _, carry = component(bp, "RifleCarry")
+    carry.set_editor_property("rifle_class", rifle)
+    carry.set_editor_property("carry_clips", clips)
+    carry.set_editor_property("action_poses", actions)
+    save(bp)
+
+
 def configure_input(bp):
     """Keep existing editor changes when re-running the test level setup."""
     legacy_handle, legacy = component(bp, "PlayerControls")
@@ -1090,7 +1228,8 @@ def configure_input(bp):
         raise RuntimeError("Unexpected PlayerControls type")
     direct_input = (not legacy and editor.find_graph(bp, "RestoreWalkingSpeed")
                     and not editor.find_graph(bp, "ApplyPlayerMapping"))
-    if direct_input and editor.find_graph(bp, "RestoreViewHead") and assets.does_asset_exist(CONTROLLER):
+    if direct_input and component(bp, "RifleCarry")[1] and assets.does_asset_exist(CONTROLLER):
+        rifle_blueprint()
         return assets.load_blueprint_class(CONTROLLER)
 
     if not hasattr(u, "BlueprintDslToolset"):
@@ -1127,4 +1266,5 @@ def configure_input(bp):
         configure_view(bp)
     elif not editor.find_graph(bp, "RestoreViewHead"):
         upgrade_view(bp)
+    configure_rifle(bp)
     return controller.generated_class()

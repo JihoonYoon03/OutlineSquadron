@@ -9,7 +9,7 @@ UE 5.9 콘텐츠 브라우저의 /Game/Lee_FPS에서 사용한다.
 
 ## Test 레벨
 
-콘텐츠 브라우저에서 Test를 열고 Play를 누르면 중앙 PlayerStart에서 Manny를 조종한다. 마우스로 시점을 돌리고 WASD로 이동한다. 마우스 오른쪽 버튼을 누르고 있으면 1인칭으로 전환하고 놓으면 오른쪽 숄더뷰로 돌아온다. 보행 속도는 180 cm/s다. Shift를 누른 채 정면(W)으로 달리면 600 cm/s, 대각선·좌우·후방으로 달리면 450 cm/s다. 이동 키를 유지하며 Shift를 짧게 눌렀다 떼면 회피한다. C를 누르고 있으면 웅크린다. W와 Shift로 정면을 향해 0.8초 이상 달린 뒤 C를 누르면 정면으로 슬라이딩한다. 그 상태로 C를 유지하면 웅크린 자세로 복귀한다. Space로 점프한다. 기존 타일 아래의 Lee_Runway는 달리기를 위한 50 m 사각형 바닥이다.
+콘텐츠 브라우저에서 Test를 열고 Play를 누르면 중앙 PlayerStart에서 Manny를 조종한다. 마우스로 시점을 돌리고 WASD로 이동한다. 키보드 상단의 1을 한 번 누르면 불펍 소총을 꺼내고 다시 누르면 넣는다. 마우스 오른쪽 버튼을 누르고 있으면 1인칭으로 전환하고 놓으면 오른쪽 숄더뷰로 돌아온다. 보행 속도는 180 cm/s다. Shift를 누른 채 정면(W)으로 달리면 600 cm/s, 대각선·좌우·후방으로 달리면 450 cm/s다. 이동 키를 유지하며 Shift를 짧게 눌렀다 떼면 회피한다. C를 누르고 있으면 웅크린다. W와 Shift로 정면을 향해 0.8초 이상 달린 뒤 C를 누르면 정면으로 슬라이딩한다. 그 상태로 C를 유지하면 웅크린 자세로 복귀한다. Space로 점프한다. 기존 타일 아래의 Lee_Runway는 달리기를 위한 50 m 사각형 바닥이다.
 
 ## Enhanced Input
 
@@ -20,12 +20,13 @@ Test의 GameMode Override는 `Blueprints/BP_OSMovementTestGameMode`다. 이 게�
 | 블루프린트 | 역할 |
 |---|---|
 | BP_OSPlayerController | 로컬 플레이어의 Enhanced Input 서브시스템에 캐릭터용 매핑을 등록하고 해제한다. |
-| BP_OSPlayerCharacter | Event Graph에서 이동, 시점 회전과 1인칭 전환, 점프, 달리기, 회피, 웅크리기와 슬라이딩 입력을 직접 처리한다. |
+| BP_OSPlayerCharacter | Event Graph에서 이동, 시점 회전과 1인칭 전환, 소총 장착·해제, 점프, 달리기, 회피, 웅크리기와 슬라이딩 입력을 직접 처리한다. |
 
 | 액션 | 기본 키 | 처리 방식 |
 |---|---|---|
 | IA_Move | W, A, S, D | X는 좌우, Y는 전후다. 같은 축의 반대 키는 서로 상쇄된다. |
 | IA_Look | Mouse XY 2D-Axis | Modifiers → Scalar의 X가 좌우 배율(1), Y가 상하 배율(-2)이다. Y의 부호로 상하 반전을 조절한다. |
+| IA_ToggleRifle | 1 (One) | Started에서 RifleCarry의 ToggleRifle을 한 번 호출한다. 계속 누르고 있어도 반복되지 않는다. |
 | IA_FirstPerson | Right Mouse Button | 누르는 동안 1인칭을 유지한다. 버튼을 놓거나 입력이 취소되면 숄더뷰로 돌아온다. |
 | IA_Jump | Space Bar | 누르면 Jump, 놓거나 취소하면 Stop Jumping을 호출한다. |
 | IA_Run | Left Shift, Right Shift | 누르면 직전 걷기 속도를 저장하고, 놓거나 취소하면 저장한 값으로 복귀한다. |
@@ -109,14 +110,39 @@ Test의 GameMode Override는 `Blueprints/BP_OSMovementTestGameMode`다. 이 게�
 
 걷기와 달리기 반복 클립은 루트 모션을 유지한다. Test에서는 CharacterMovement가 이동을 담당하고 UOSAnimInstance가 루트 이동을 제외한 포즈를 블렌딩한다. 전환 시간은 FPS/OSAnimInstance.cpp의 TransitionSeconds에서 조절한다. 방향 전환은 0.15초, 걷기와 달리기 전환은 0.22초다. GASP 알림 트랙은 제거했으므로 발소리 등은 별도로 연결한다. Lyra의 피격용 물리 머티리얼은 기본 PhysicalMaterial로 변환되어 Lyra 전용 태그가 없다.
 
+## 불펍 소총 휴대
+
+캐릭터는 비무장으로 시작한다. 1키로 소총을 꺼내거나 넣는 데 기본 0.55초가 걸리며 전환 도중 다시 누르면 그 시점에서 동작을 되돌린다. 총을 넣은 뒤에는 메시를 숨기고 다음 장착 때 같은 액터를 사용한다. 우클릭은 기존 1인칭 전환만 담당한다. 조준·견착·사격·재장전 입력은 연결하지 않았다.
+
+- [BP_OSBullpupRifle](Weapons/Bullpup/BP_OSBullpupRifle.uasset)은 `AOSWeaponBase`를 상속한다. `SKEL_assault_rifle_bullpup`은 길이 약 69.7 cm이며 모델의 +Y가 총구 방향이다. 총은 Manny의 `WeaponSocket`에 장착한다. 이 소총의 `GripOffset`은 단위 변환이므로 소켓을 조정하면 그만큼 총이 이동한다.
+- [OSRifleCarryComponent](../../Source/OutlineSquadron/FPS/Lee_FPS/OSRifleCarryComponent.h)의 `RifleClass`, `DrawSeconds`, `CarryClips`, `ActionPoses`는 BP_OSPlayerCharacter의 RifleCarry에서 조절한다. 장착·해제 중에는 캐릭터 이동 갱신 이벤트를 구독하고 완료되면 해제한다.
+- [OSRifleAnimInstance](../../Source/OutlineSquadron/FPS/Lee_FPS/OSRifleAnimInstance.cpp)는 `ABP_OSStopPostProcess`의 기존 그래프와 DefaultSlot을 먼저 평가한 뒤 양쪽 쇄골부터 손가락까지 휴대 동작을 적용한다. 방향 전환과 하체 움직임은 기존 이동 클립을 유지한다. 정지·회피·웅크리기·슬라이딩은 현재 재생 중인 클립을 기준으로 선택하고 각 휴대 동작을 0.14초 동안 섞는다.
+- [bake_rifle.py](bake_rifle.py)는 Lyra의 원본 동작과 소켓을 추가한 Manny·불펍 메시가 준비된 별도 에디터 프로젝트에서 사용한다. `WeaponSocket`과 `LeftHandSocket`에서 양손 위치를 읽고 팔 길이에 맞춰 팔꿈치 각도를 계산해 [Carry](Animations/Combat/Carry)에 13개 클립을 저장한다. 기존 클립은 건너뛴다. 실행 중에는 원본 프로젝트가 필요 없다.
+- 소총과 캐릭터 BP에서 새 C++ 클래스를 참조한다. 처음 적용할 때 에디터를 닫은 상태에서 `OutlineSquadronEditor`를 빌드한 뒤 프로젝트를 연다.
+
+### 소켓 조정
+
+스켈레탈 메시 에디터의 스켈레톤 트리에서 해당 메시 소켓을 선택해 상대 위치와 회전을 수정한다. 네 소켓 모두 메시 에셋에 저장한다. [setup_input.py](setup_input.py)는 없는 소켓만 생성하고 기존 소켓의 변환은 유지한다.
+
+| 메시 | 부모 본 | 소켓 | 조정 대상 |
+|---|---|---|---|
+| [SKM_Manny](Characters/Manny/Meshes/SKM_Manny.uasset) | `hand_r` | `WeaponSocket` | 오른손에 들린 총 전체의 위치와 회전 |
+| [불펍 소총](Weapons/Bullpup/mesh/SKEL_assault_rifle_bullpup.uasset) | `root` | `LeftHandSocket` | 앞손잡이를 쥘 때 왼쪽 손목의 위치와 회전 |
+| 불펍 소총 | `root` | `MuzzleSocket` | 총구 중심. 메시 좌표 (0, 32.75, 7.37) cm |
+| 불펍 소총 | `root` | `ADSSocket` | 가늠자 중앙. 메시 좌표 (0, -6, 15.85) cm |
+
+소총의 루트 본에는 회전이 있어 메시 좌표와 소켓 편집기의 상대 좌표가 다르다. 총구와 조준 소켓의 로컬 +X는 총열 방향이다. `ADSSocket`은 이후 조준 정렬에 사용할 기준점이다.
+
+`OSRifleAnimInstance`는 블렌딩을 마친 오른손 자세에서 왼손 목표를 계산한다. 장착 진행률 50~70% 구간에 왼팔 Two Bone IK를 서서히 적용하고 해제할 때 역순으로 푼다. 손이 닿지 않는 거리에서는 팔 길이까지만 뻗는다. 왼손 소켓이나 필요한 팔 본이 없으면 기존 휴대 동작을 유지한다.
+
 ## W02 무기 베이스
 
-[AOSWeaponBase](../../Source/OutlineSquadron/FPS/Lee_FPS/OSWeaponBase.h)는 캐릭터에 장착하는 로컬 무기 액터다. [FOSWeaponSpec](../../Source/OutlineSquadron/FPS/Lee_FPS/OSWeaponTypes.h)에 발사 방식과 수치를 지정한다. Test 캐릭터에 기본 무기나 발사 키는 연결하지 않았다.
+[AOSWeaponBase](../../Source/OutlineSquadron/FPS/Lee_FPS/OSWeaponBase.h)는 캐릭터에 장착하는 로컬 무기 액터다. [FOSWeaponSpec](../../Source/OutlineSquadron/FPS/Lee_FPS/OSWeaponTypes.h)에 발사 방식과 수치를 지정한다. Test 캐릭터의 RifleCarry가 이 클래스를 상속한 불펍 소총을 사용한다.
 
 | 용도 | 호출 또는 설정 |
 |---|---|
-| 장착 | 무기 액터를 생성한 뒤 `Equip(Character)`를 호출한다. 기본 부착 지점은 Manny의 `hand_r`이고 `GripOffset`으로 파지 위치와 회전을 맞춘다. |
-| 외형 | `WeaponMesh`에 스태틱 메시를 지정한다. 총구는 메시의 `Muzzle` 소켓을 사용하며, 소켓이 없으면 메시 로컬 좌표의 `MuzzleOffset`을 사용한다. |
+| 장착 | 무기 액터를 생성한 뒤 `Equip(Character)`를 호출한다. Manny의 `WeaponSocket`을 기본으로 사용하며 무기별 추가 보정은 `GripOffset`으로 지정한다. |
+| 외형 | `WeaponMesh`에 스켈레탈 메시를 지정한다. 총구는 메시의 `MuzzleSocket` 소켓을 사용하며, 소켓이 없으면 메시 로컬 좌표의 `MuzzleOffset`을 사용한다. |
 | 사격 | 캐릭터의 Enhanced Input에서 누를 때 `StartFire`, 놓거나 취소할 때 `StopFire`를 한 번씩 호출한다. `Spec.bAutomatic`이 켜져 있으면 무기가 발사 간격을 관리한다. |
 | 재장전 | `StartReload`가 성공하면 연사를 중단한다. 완료 시 탄창에 부족한 만큼만 예비탄에서 옮긴다. `CancelReload`는 탄약을 그대로 둔다. |
 | 해제 | `Unequip`은 사격과 재장전을 취소하고 무기를 분리해 숨긴다. 같은 액터를 다시 장착하면 잔탄과 쿨타임이 유지된다. 캐릭터 파괴 후에도 무기를 재사용하려면 미리 해제한다. |
@@ -129,7 +155,7 @@ Test의 GameMode Override는 `Blueprints/BP_OSMovementTestGameMode`다. 이 게�
 
 ## 재생성
 
-`setup_test.py`는 `setup_input.py`로 컨트롤러의 매핑 관리와 캐릭터의 입력 이벤트를 구성하고 Test 전용 게임 모드에 연결한다. 최초 생성에는 UE 에디터의 BlueprintToolsets 플러그인을 사용한다. 이미 머리 표시 제어까지 연결된 캐릭터 BP는 다시 작성하지 않는다. 일반 플레이에는 스크립트 실행이 필요 없다.
+`setup_test.py`는 `setup_input.py`로 컨트롤러의 매핑 관리와 캐릭터의 입력 이벤트를 구성하고 Test 전용 게임 모드에 연결한다. 최초 생성에는 UE 에디터의 BlueprintToolsets 플러그인을 사용한다. 이미 RifleCarry까지 연결된 캐릭터 BP는 다시 작성하지 않는다. 일반 플레이에는 스크립트 실행이 필요 없다.
 
 `import_fps.py`와 `bake.py`는 GASP의 FootOut 슬라이딩에서 진입 2개, 유지 1개, 복귀 5개를 추출하고 루트 이동을 제거한다. 웅크리기 이동과 자세 전환은 기존 Manny용 클립을 가공하고, 회전과 슬라이딩의 웅크리기 복귀는 GASP에서 리타기팅한다. `bake_in_place`에서 루트 이동과 회전을 제거해 이동 컴포넌트와 메시 회전이 동작에 중복 적용되지 않도록 한다. GASP 착지 시퀀스를 Manny에 리타기팅한 뒤 1.0~2.1초의 구르기 구간을 추출한다. Lyra 대시 3개는 발의 지면 여유만큼 골반과 IK 루트의 상승량을 줄인다. 후방 회피 3개는 GASP의 후방 및 양쪽 측면 점프에서 도약과 착지를 디딤발에 맞춰 합성한다. 30 fps로 만든 1초 클립을 1.6배속으로 재생한다. 각 클립은 6프레임에 도약하고 21프레임에 착지하며, 실제 위치 이동은 CharacterMovement가 담당한다.
 

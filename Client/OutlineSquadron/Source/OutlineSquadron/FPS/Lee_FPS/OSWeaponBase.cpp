@@ -4,8 +4,8 @@
 #include "CollisionQueryParams.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/SkeletalMeshComponent.h"
-#include "Components/StaticMeshComponent.h"
 #include "Core/OSLog.h"
+#include "Engine/SkeletalMeshSocket.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/PlayerController.h"
@@ -39,7 +39,7 @@ bool FOSWeaponSpec::IsValid() const
 AOSWeaponBase::AOSWeaponBase()
 {
     PrimaryActorTick.bCanEverTick = false;
-    WeaponMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("WeaponMesh"));
+    WeaponMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("WeaponMesh"));
     SetRootComponent(WeaponMesh);
     WeaponMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     WeaponMesh->SetGenerateOverlapEvents(false);
@@ -251,6 +251,28 @@ void AOSWeaponBase::FinishReload()
     ReserveAmmo -= Transfer;
     bReloading = false;
     OnWeaponStateChanged.Broadcast(this);
+}
+
+bool AOSWeaponBase::GetLeftHandGripInRightHandSpace(FTransform& OutGrip) const
+{
+    const USkeletalMeshComponent* Body = IsValid(Wielder) ? Wielder->GetMesh() : nullptr;
+    if (!IsValid(Body) || WeaponMesh->GetAttachParent() != Body || LeftHandSocket.IsNone()
+        || !WeaponMesh->GetSocketByName(LeftHandSocket))
+    {
+        return false;
+    }
+
+    const USkeletalMeshSocket* Mount = Body->GetSocketByName(WeaponMesh->GetAttachSocketName());
+    static const FName RightWrist(TEXT("hand_r"));
+    if (!Mount || Mount->BoneName != RightWrist)
+    {
+        return false;
+    }
+
+    // Keep the target relative to the wrist, independent of last frame's world-space attachment.
+    OutGrip = WeaponMesh->GetSocketTransform(LeftHandSocket, RTS_Component)
+        * WeaponMesh->GetRelativeTransform() * Mount->GetSocketLocalTransform();
+    return !OutGrip.ContainsNaN();
 }
 
 FVector AOSWeaponBase::GetMuzzleLocation() const

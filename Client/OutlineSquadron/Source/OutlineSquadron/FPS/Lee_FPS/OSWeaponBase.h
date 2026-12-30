@@ -10,7 +10,7 @@ class ACharacter;
 class AController;
 class APawn;
 class AOSWeaponBase;
-class UStaticMeshComponent;
+class USkeletalMeshComponent;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOSWeaponFired, AOSWeaponBase*, Weapon, const FOSWeaponShot&, Shot);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOSWeaponStateChanged, AOSWeaponBase*, Weapon);
@@ -49,8 +49,11 @@ public:
     UFUNCTION(BlueprintPure, Category="Weapon")
     FVector GetMuzzleLocation() const;
 
+    /** Read on the game thread. The animation proxy supplies this frame's right wrist. */
+    bool GetLeftHandGripInRightHandSpace(FTransform& OutGrip) const;
+
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Weapon")
-    TObjectPtr<UStaticMeshComponent> WeaponMesh;
+    TObjectPtr<USkeletalMeshComponent> WeaponMesh;
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Weapon")
     FOSWeaponSpec Spec;
@@ -86,13 +89,17 @@ protected:
     int32 StartingReserve = 90;
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Weapon|Attachment")
-    FName HandSocket = TEXT("hand_r");
+    FName HandSocket = TEXT("WeaponSocket");
 
+    /** Optional per-weapon correction after snapping to the character socket. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Weapon|Attachment")
     FTransform GripOffset = FTransform::Identity;
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Weapon|Attachment")
-    FName MuzzleSocket = TEXT("Muzzle");
+    FName LeftHandSocket = TEXT("LeftHandSocket");
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Weapon|Attachment")
+    FName MuzzleSocket = TEXT("MuzzleSocket");
 
     /** Local offset for meshes without a muzzle socket. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Weapon|Attachment")
