@@ -109,6 +109,24 @@ Test의 GameMode Override는 `Blueprints/BP_OSMovementTestGameMode`다. 이 게�
 
 걷기와 달리기 반복 클립은 루트 모션을 유지한다. Test에서는 CharacterMovement가 이동을 담당하고 UOSAnimInstance가 루트 이동을 제외한 포즈를 블렌딩한다. 전환 시간은 FPS/OSAnimInstance.cpp의 TransitionSeconds에서 조절한다. 방향 전환은 0.15초, 걷기와 달리기 전환은 0.22초다. GASP 알림 트랙은 제거했으므로 발소리 등은 별도로 연결한다. Lyra의 피격용 물리 머티리얼은 기본 PhysicalMaterial로 변환되어 Lyra 전용 태그가 없다.
 
+## W02 무기 베이스
+
+[AOSWeaponBase](../../Source/OutlineSquadron/FPS/Lee_FPS/OSWeaponBase.h)는 캐릭터에 장착하는 로컬 무기 액터다. [FOSWeaponSpec](../../Source/OutlineSquadron/FPS/Lee_FPS/OSWeaponTypes.h)에 발사 방식과 수치를 지정한다. Test 캐릭터에 기본 무기나 발사 키는 연결하지 않았다.
+
+| 용도 | 호출 또는 설정 |
+|---|---|
+| 장착 | 무기 액터를 생성한 뒤 `Equip(Character)`를 호출한다. 기본 부착 지점은 Manny의 `hand_r`이고 `GripOffset`으로 파지 위치와 회전을 맞춘다. |
+| 외형 | `WeaponMesh`에 스태틱 메시를 지정한다. 총구는 메시의 `Muzzle` 소켓을 사용하며, 소켓이 없으면 메시 로컬 좌표의 `MuzzleOffset`을 사용한다. |
+| 사격 | 캐릭터의 Enhanced Input에서 누를 때 `StartFire`, 놓거나 취소할 때 `StopFire`를 한 번씩 호출한다. `Spec.bAutomatic`이 켜져 있으면 무기가 발사 간격을 관리한다. |
+| 재장전 | `StartReload`가 성공하면 연사를 중단한다. 완료 시 탄창에 부족한 만큼만 예비탄에서 옮긴다. `CancelReload`는 탄약을 그대로 둔다. |
+| 해제 | `Unequip`은 사격과 재장전을 취소하고 무기를 분리해 숨긴다. 같은 액터를 다시 장착하면 잔탄과 쿨타임이 유지된다. 캐릭터 파괴 후에도 무기를 재사용하려면 미리 해제한다. |
+
+기본 수치는 `wpn_crew_rifle` 초안의 물리 피해 20, 600 RPM, 탄창 30발, 사거리 150 m, 재장전 2.2초다. 예비탄은 90발, 반동은 위로 0.7도와 좌우 최대 0.15도로 설정했다. 무기마다 클래스 기본값을 조정할 수 있다.
+
+- 히트스캔은 현재 카메라 중앙으로 조준점을 정하고 총구부터 `Visibility` 채널로 추적한다. `PelletsPerShot`과 `SpreadHalfAngleDegrees`로 산탄 수와 분산을 지정한다. 탄약 소모와 반동은 발사 한 번에 한 번씩 적용한다.
+- 투사체는 `ProjectileClass`에 쿼리 충돌이 가능한 비물리 루트와 `ProjectileMovementComponent`가 필요하다. 속도와 사거리로 최대 비행 시간을 정하고 기존 수명이 더 짧으면 유지한다. 충돌 후 처리와 폭발은 투사체가 담당한다.
+- `OnWeaponFired`는 발사 위치, 방향, 각 산탄의 추적 결과 또는 생성한 투사체를 전달한다. `OnWeaponStateChanged`에서 장착 상태와 `MagazineAmmo`, `ReserveAmmo`, `bReloading`을 읽을 수 있다. 명중 결과는 로컬 기록이며 대상의 HP를 변경하지 않는다.
+
 ## 재생성
 
 `setup_test.py`는 `setup_input.py`로 컨트롤러의 매핑 관리와 캐릭터의 입력 이벤트를 구성하고 Test 전용 게임 모드에 연결한다. 최초 생성에는 UE 에디터의 BlueprintToolsets 플러그인을 사용한다. 이미 머리 표시 제어까지 연결된 캐릭터 BP는 다시 작성하지 않는다. 일반 플레이에는 스크립트 실행이 필요 없다.
