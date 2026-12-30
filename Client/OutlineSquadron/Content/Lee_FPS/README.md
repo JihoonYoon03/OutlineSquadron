@@ -9,7 +9,7 @@ UE 5.9 콘텐츠 브라우저의 /Game/Lee_FPS에서 사용한다.
 
 ## Test 레벨
 
-콘텐츠 브라우저에서 Test를 열고 Play를 누르면 중앙 PlayerStart에서 Manny를 조종한다. 마우스로 시점을 돌리고 WASD로 이동한다. 보행 속도는 180 cm/s다. Shift를 누른 채 정면(W)으로 달리면 600 cm/s, 대각선·좌우·후방으로 달리면 450 cm/s다. 이동 키를 유지하며 Shift를 짧게 눌렀다 떼면 회피한다. C를 누르고 있으면 웅크린다. W와 Shift로 정면을 향해 0.8초 이상 달린 뒤 C를 누르면 정면으로 슬라이딩한다. 그 상태로 C를 유지하면 웅크린 자세로 복귀한다. Space로 점프한다. 기존 타일 아래의 Lee_Runway는 달리기를 위한 50 m 사각형 바닥이다.
+콘텐츠 브라우저에서 Test를 열고 Play를 누르면 중앙 PlayerStart에서 Manny를 조종한다. 마우스로 시점을 돌리고 WASD로 이동한다. 마우스 오른쪽 버튼을 누르고 있으면 1인칭으로 전환하고 놓으면 오른쪽 숄더뷰로 돌아온다. 보행 속도는 180 cm/s다. Shift를 누른 채 정면(W)으로 달리면 600 cm/s, 대각선·좌우·후방으로 달리면 450 cm/s다. 이동 키를 유지하며 Shift를 짧게 눌렀다 떼면 회피한다. C를 누르고 있으면 웅크린다. W와 Shift로 정면을 향해 0.8초 이상 달린 뒤 C를 누르면 정면으로 슬라이딩한다. 그 상태로 C를 유지하면 웅크린 자세로 복귀한다. Space로 점프한다. 기존 타일 아래의 Lee_Runway는 달리기를 위한 50 m 사각형 바닥이다.
 
 ## Enhanced Input
 
@@ -20,12 +20,13 @@ Test의 GameMode Override는 `Blueprints/BP_OSMovementTestGameMode`다. 이 게�
 | 블루프린트 | 역할 |
 |---|---|
 | BP_OSPlayerController | 로컬 플레이어의 Enhanced Input 서브시스템에 캐릭터용 매핑을 등록하고 해제한다. |
-| BP_OSPlayerCharacter | Event Graph에서 이동, 시점 회전, 점프, 달리기, 회피, 웅크리기와 슬라이딩 입력을 직접 처리한다. |
+| BP_OSPlayerCharacter | Event Graph에서 이동, 시점 회전과 1인칭 전환, 점프, 달리기, 회피, 웅크리기와 슬라이딩 입력을 직접 처리한다. |
 
 | 액션 | 기본 키 | 처리 방식 |
 |---|---|---|
 | IA_Move | W, A, S, D | X는 좌우, Y는 전후다. 같은 축의 반대 키는 서로 상쇄된다. |
 | IA_Look | Mouse XY 2D-Axis | Modifiers → Scalar의 X가 좌우 배율(1), Y가 상하 배율(-2)이다. Y의 부호로 상하 반전을 조절한다. |
+| IA_FirstPerson | Right Mouse Button | 누르는 동안 1인칭을 유지한다. 버튼을 놓거나 입력이 취소되면 숄더뷰로 돌아온다. |
 | IA_Jump | Space Bar | 누르면 Jump, 놓거나 취소하면 Stop Jumping을 호출한다. |
 | IA_Run | Left Shift, Right Shift | 누르면 직전 걷기 속도를 저장하고, 놓거나 취소하면 저장한 값으로 복귀한다. |
 | IA_Dodge | Left Shift, Right Shift | 이동 키를 유지하고 Shift를 0.2초 안에 떼면 Tap이 발동해 해당 방향으로 회피한다. |
@@ -41,6 +42,7 @@ Test의 GameMode Override는 `Blueprints/BP_OSMovementTestGameMode`다. 이 게�
 
 | 위치 | Details 설정 | 기본값 |
 |---|---|---|
+| Class Defaults → First Person | View Blend Seconds, Eye Forward, Eye Lift | 0.18초, 22 cm, 8 cm |
 | CameraArm | Socket Offset Y, Target Arm Length, Target Offset Z | 65, 320, 64 cm |
 | Locomotion | Walk Speed | 180 cm/s |
 | Class Defaults → Player Input | Forward Run Speed, Run Speed | 정면 600 cm/s, 나머지 7방향 450 cm/s |
@@ -52,6 +54,14 @@ Test의 GameMode Override는 `Blueprints/BP_OSMovementTestGameMode`다. 이 게�
 | MovementAnimation | Idle, Walking, Running, Takeoff, Fall, Landing | GASP 리타기팅 클립 |
 
 걷기와 달리기 배열은 앞에서 시계 방향으로 F, FR, RR, BR, B, BL, LL, FL 순서다. 정면 달리기에는 기존 정면 클립의 재생 시간을 약 2.17초로 조정한 `M_OS_Run_Fast_F`를 사용한다. Shift를 유지한 채 방향을 바꾸면 `RefreshRunSpeed`가 정면 입력에만 Forward Run Speed를 적용하고 다른 방향에는 Run Speed를 적용한다. Locomotion의 Run Speed는 기존 C++ 애니메이션의 걷기·달리기 구분에 쓰인다.
+
+## 1인칭 시점
+
+`IA_FirstPerson`이 시작되면 현재 CameraArm 위치·길이·소켓 오프셋을 저장한다. `BlendPlayerView`는 시점을 전환하거나 1인칭을 유지하는 동안만 `OnCharacterMovementUpdated`에 연결된다. 전환 도중 버튼을 다시 누르거나 놓으면 현재 위치에서 반대 방향으로 이어진다. 조종 대상이 바뀌거나 플레이가 끝나면 `RestoreShoulderView`가 즉시 원래 설정을 복원한다.
+
+`ApplyFirstPersonView`는 정면을 볼 때 카메라를 캐릭터 중심에서 앞쪽 22 cm, 서 있을 때 바닥에서 약 168 cm 높이에 둔다. 고개 애니메이션에 시점이 흔들리지 않도록 캡슐과 시선 방향을 기준으로 계산한다. 웅크리기·슬라이딩의 높이 보정과 스프링 암 충돌 검사를 유지한다. 마우스 감도와 시야각은 두 시점에서 동일하다.
+
+아래로 30도 이상 내려다보면 카메라와 캐릭터 중심 사이의 수평 거리가 점차 줄어들어 수직으로 내려다볼 때 Eye Forward의 75%인 16.5 cm가 된다. 몸통과 다리는 현재 애니메이션 자세 그대로 보인다. Manny의 머리와 다리는 `M_HeadLegs`를 공유하므로 `HideBoneByName`으로 `head` 뼈만 숨긴다. `PBO_None`을 사용해 물리 바디는 유지한다. `RestoreViewHead`는 이번 전환에서 숨긴 머리만 다시 보이게 한다.
 
 ## 8방향 회피
 
@@ -101,7 +111,7 @@ Test의 GameMode Override는 `Blueprints/BP_OSMovementTestGameMode`다. 이 게�
 
 ## 재생성
 
-`setup_test.py`는 `setup_input.py`로 컨트롤러의 매핑 관리와 캐릭터의 입력 이벤트를 구성하고 Test 전용 게임 모드에 연결한다. 최초 생성에는 UE 에디터의 BlueprintToolsets 플러그인을 사용한다. 이미 웅크리기까지 연결된 캐릭터 BP는 다시 작성하지 않는다. 일반 플레이에는 스크립트 실행이 필요 없다.
+`setup_test.py`는 `setup_input.py`로 컨트롤러의 매핑 관리와 캐릭터의 입력 이벤트를 구성하고 Test 전용 게임 모드에 연결한다. 최초 생성에는 UE 에디터의 BlueprintToolsets 플러그인을 사용한다. 이미 머리 표시 제어까지 연결된 캐릭터 BP는 다시 작성하지 않는다. 일반 플레이에는 스크립트 실행이 필요 없다.
 
 `import_fps.py`와 `bake.py`는 GASP의 FootOut 슬라이딩에서 진입 2개, 유지 1개, 복귀 5개를 추출하고 루트 이동을 제거한다. 웅크리기 이동과 자세 전환은 기존 Manny용 클립을 가공하고, 회전과 슬라이딩의 웅크리기 복귀는 GASP에서 리타기팅한다. `bake_in_place`에서 루트 이동과 회전을 제거해 이동 컴포넌트와 메시 회전이 동작에 중복 적용되지 않도록 한다. GASP 착지 시퀀스를 Manny에 리타기팅한 뒤 1.0~2.1초의 구르기 구간을 추출한다. Lyra 대시 3개는 발의 지면 여유만큼 골반과 IK 루트의 상승량을 줄인다. 후방 회피 3개는 GASP의 후방 및 양쪽 측면 점프에서 도약과 착지를 디딤발에 맞춰 합성한다. 30 fps로 만든 1초 클립을 1.6배속으로 재생한다. 각 클립은 6프레임에 도약하고 21프레임에 착지하며, 실제 위치 이동은 CharacterMovement가 담당한다.
 

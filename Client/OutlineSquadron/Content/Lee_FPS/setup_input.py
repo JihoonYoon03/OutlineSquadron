@@ -39,7 +39,7 @@ def asset_at(folder, name, cls, factory):
 
 def input_assets(yaw, pitch):
     actions = {}
-    for name in ("Move", "Look", "Run", "Jump", "Dodge", "Crouch"):
+    for name in ("Move", "Look", "Run", "Jump", "Dodge", "Crouch", "FirstPerson"):
         action, created = asset_at(ACTIONS, "IA_" + name, u.InputAction, u.InputAction_Factory)
         kind = u.InputActionValueType.AXIS2D if name in ("Move", "Look") else u.InputActionValueType.BOOLEAN
         if created:
@@ -99,6 +99,17 @@ def input_assets(yaw, pitch):
         if any(m.get_editor_property("key").export_text() == "C" for m in bindings):
             raise RuntimeError("C is already assigned in IMC_Player")
         bind("Crouch", "C")
+    # Replace only the old first-person button. Preserve other actions and modifiers.
+    first_person = actions["FirstPerson"]
+    if any(m.get_editor_property("key").export_text() == "RightMouseButton"
+           and m.get_editor_property("action") != first_person for m in bindings):
+        raise RuntimeError("Right mouse button is already assigned in IMC_Player")
+    bindings[:] = [m for m in bindings if not (
+        m.get_editor_property("action") == first_person
+        and m.get_editor_property("key").export_text() == "LeftMouseButton")]
+    if not any(m.get_editor_property("action") == first_person
+               and m.get_editor_property("key").export_text() == "RightMouseButton" for m in bindings):
+        bind("FirstPerson", "RightMouseButton")
     dodge = actions["Dodge"]
     if not dodge.get_editor_property("triggers"):
         tap = u.InputTriggerTap(outer=dodge)
@@ -949,6 +960,129 @@ def configure_low(bp):
     save(bp)
 
 
+# The movement delegate is attached only while the camera is away from the
+# shoulder. TargetOffset remains owned by crouch and slide. Match Manny's
+# ~52 cm eye drop to the arm's 40 cm drop. Sweep from the capsule center in
+# first person. A 1 cm arm (canceled in socket space) keeps collision enabled.
+# Bring the camera slightly closer when looking down past 30 degrees. Manny's
+# head shares a material with the legs, so only hide the head bone.
+VIEW_GRAPH = """
+(event `EnhancedInput|/Game/Lee_FPS/Input/Actions/IA_FirstPerson`
+  (params (ActionValue))
+  (:`Started`
+    (set `self.FirstPersonHeld` true)
+    (if (not (`self.ViewActive`))
+      (set `self.ShoulderLength` (`SpringArmComponent.TargetArmLength` (`self.CameraArm`)))
+      (set `self.ShoulderSocket` (`SpringArmComponent.SocketOffset` (`self.CameraArm`)))
+      (set `self.ShoulderOrigin` (`SceneComponent.RelativeLocation` (`self.CameraArm`)))
+      (set `self.ViewActive` true)
+      (add `self.OnCharacterMovementUpdated` (`|CreateDelegate` :!event `BlendPlayerView`))))
+  (:`Completed` (set `self.FirstPersonHeld` false))
+  (:`Canceled` (set `self.FirstPersonHeld` false)))
+
+(event `BlendPlayerView` :!signature `self.OnCharacterMovementUpdated`
+  (params (DeltaSeconds) (OldLocation) (OldVelocity))
+  (bind step (/ DeltaSeconds (`KismetMathLibrary.FMax` 0.01 (`self.ViewBlendSeconds`))))
+  (if (`self.ViewActive`)
+    (set `self.ViewProgress` (`KismetMathLibrary.FClamp` (+ (`self.ViewProgress`) (* step (`KismetMathLibrary.SelectFloat` 1.0 -1.0 (`self.FirstPersonHeld`)))) 0.0 1.0))
+    (if (and (not (`self.FirstPersonHeld`)) (<= (`self.ViewProgress`) 0.0))
+      (`self.RestoreShoulderView`)
+      (else
+        (`self.ApplyFirstPersonView`)))))
+
+(fn `ApplyFirstPersonView`
+  (bind t (`self.ViewProgress`))
+  (bind alpha (* t t (- 3.0 (* 2.0 t))))
+  (bind arm (`self.CameraArm`))
+  (bind height (.z (`SpringArmComponent.TargetOffset` arm)))
+  (bind drop (- (- (`self.StandingHeight`) (`CapsuleComponent.GetUnscaledCapsuleHalfHeight` (`self.CapsuleComponent`))) (- height (.z (`self.SlideCameraBase`)))))
+  (bind lower (`KismetMathLibrary.SelectFloat` (* 0.3 drop) 0.0 (or (`self.LowActive`) (`self.Sliding`))))
+  (bind eyeZ (- (+ height (`self.EyeLift`)) lower))
+  (bind aim (`SpringArmComponent.GetTargetRotation` arm))
+  (bind down (`KismetMathLibrary.FClamp` (* 2.0 (- -0.5 (.z (`KismetMathLibrary.GetForwardVector` aim)))) 0.0 1.0))
+  (bind reach (`KismetMathLibrary.Lerp` (`self.EyeForward`) (* 0.75 (`self.EyeForward`)) down))
+  (bind eye (+ (* (`self.GetActorForwardVector`) reach) (`KismetMathLibrary.MakeVector` 0.0 0.0 eyeZ)))
+  (bind localEye (`KismetMathLibrary.LessLess_VectorRotator` eye aim))
+  (bind origin (`KismetMathLibrary.MakeVector` 0.0 0.0 (- 0.0 height)))
+  (`SceneComponent.K2_SetRelativeLocation` arm (`KismetMathLibrary.VLerp` (`self.ShoulderOrigin`) origin alpha) false true)
+  (set `SpringArmComponent.TargetArmLength` arm (`KismetMathLibrary.Lerp` (`self.ShoulderLength`) 1.0 alpha))
+  (set `SpringArmComponent.SocketOffset` arm (`KismetMathLibrary.VLerp` (`self.ShoulderSocket`) (+ localEye (`KismetMathLibrary.MakeVector` 1.0 0.0 0.0)) alpha))
+  (if (>= alpha 0.85)
+    (if (not (`self.ViewHidHead`))
+      (bind hidden (`SkinnedMeshComponent.IsBoneHiddenByName` (`self.Mesh`) "head"))
+      (if (not hidden)
+        (`SkinnedMeshComponent.HideBoneByName` (`self.Mesh`) "head" "PBO_None")
+        (set `self.ViewHidHead` true)))
+    (else
+      (`self.RestoreViewHead`))))
+
+(fn `RestoreViewHead`
+  (if (`self.ViewHidHead`)
+    (`SkinnedMeshComponent.UnHideBoneByName` (`self.Mesh`) "head")
+    (set `self.ViewHidHead` false)))
+
+(fn `RestoreShoulderView`
+  (set `self.FirstPersonHeld` false)
+  (if (`self.ViewActive`)
+    (remove `self.OnCharacterMovementUpdated` (`|CreateDelegate` :!event `BlendPlayerView`))
+    (set `self.ViewActive` false)
+    (set `self.ViewProgress` 0.0)
+    (set `SpringArmComponent.TargetArmLength` (`self.CameraArm`) (`self.ShoulderLength`))
+    (set `SpringArmComponent.SocketOffset` (`self.CameraArm`) (`self.ShoulderSocket`))
+    (`SceneComponent.K2_SetRelativeLocation` (`self.CameraArm`) (`self.ShoulderOrigin`) false true)
+    (`self.RestoreViewHead`)))
+"""
+
+
+def configure_view(bp):
+    for pin, fields in (
+        (editor.get_basic_type_by_name("bool"), "FirstPersonHeld ViewActive ViewHidHead"),
+        (editor.get_basic_type_by_name("double"), "ViewBlendSeconds EyeForward EyeLift ShoulderLength ViewProgress"),
+        (editor.get_struct_type(u.Vector.static_struct()), "ShoulderSocket ShoulderOrigin"),
+    ):
+        for name in fields.split():
+            add_variable(bp, name, pin)
+            category = "First Person" if name in ("ViewBlendSeconds", "EyeForward", "EyeLift") else "First Person|State"
+            editor.set_blueprint_variable_category(bp, name, category)
+    for name in ("ApplyFirstPersonView", "RestoreShoulderView", "RestoreViewHead"):
+        add_function(bp, name)
+    compile_asset(bp)
+    # Preserve the existing input and movement cleanup in both lifecycle events.
+    events = read_graph(bp).split("\n\n")
+    updates = []
+    for name in ("ReceiveControllerChanged", "ReceiveEndPlay"):
+        event = next(s for s in events if s.startswith("(event `self." + name + "`"))
+        header, params, body = event.split("\n", 2)
+        if not params.strip().startswith("(params "):
+            raise RuntimeError("Unexpected signature for " + name)
+        updates.append("\n".join((header, params, "  (`self.RestoreShoulderView`)", body)))
+    write_graph(bp, "\n\n".join([VIEW_GRAPH] + updates))
+    actor = u.get_default_object(bp.generated_class())
+    actor.set_editor_property("ViewBlendSeconds", 0.18)
+    actor.set_editor_property("EyeForward", 22.0)
+    actor.set_editor_property("EyeLift", 8.0)
+    save(bp)
+
+
+def upgrade_view(bp):
+    """Replace the whole-mesh visibility switch without resetting camera tuning."""
+    add_variable(bp, "ViewHidHead", editor.get_basic_type_by_name("bool"))
+    editor.set_blueprint_variable_category(bp, "ViewHidHead", "First Person|State")
+    add_function(bp, "RestoreViewHead")
+    compile_asset(bp)
+    write_graph(bp, VIEW_GRAPH)
+    # Only clean up the two obsolete flags when no other variable is unused.
+    graph = read_graph(bp)
+    names = {str(n) for n in editor.list_member_variable_names(bp) if not str(n).startswith("/")}
+    obsolete = {"SavedOwnerHidden", "SavedHiddenShadow"}
+    if {n for n in names if "`self." + n + "`" not in graph} == obsolete:
+        editor.remove_unused_variables(bp)
+        compile_asset(bp)
+        if not names.difference(obsolete).issubset({str(n) for n in editor.list_member_variable_names(bp)}):
+            raise RuntimeError("Unexpected change to character variables")
+    save(bp)
+
+
 def configure_input(bp):
     """Keep existing editor changes when re-running the test level setup."""
     legacy_handle, legacy = component(bp, "PlayerControls")
@@ -956,7 +1090,7 @@ def configure_input(bp):
         raise RuntimeError("Unexpected PlayerControls type")
     direct_input = (not legacy and editor.find_graph(bp, "RestoreWalkingSpeed")
                     and not editor.find_graph(bp, "ApplyPlayerMapping"))
-    if direct_input and editor.find_graph(bp, "UpdateLow") and assets.does_asset_exist(CONTROLLER):
+    if direct_input and editor.find_graph(bp, "RestoreViewHead") and assets.does_asset_exist(CONTROLLER):
         return assets.load_blueprint_class(CONTROLLER)
 
     if not hasattr(u, "BlueprintDslToolset"):
@@ -989,4 +1123,8 @@ def configure_input(bp):
         configure_forward_run(bp, upgrade=not new_slide)
     if new_low:
         configure_low(bp)
+    if not editor.find_graph(bp, "ApplyFirstPersonView"):
+        configure_view(bp)
+    elif not editor.find_graph(bp, "RestoreViewHead"):
+        upgrade_view(bp)
     return controller.generated_class()
