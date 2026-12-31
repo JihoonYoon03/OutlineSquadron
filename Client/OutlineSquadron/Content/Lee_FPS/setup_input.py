@@ -234,15 +234,15 @@ FORWARD_RUN_GRAPH = """
       (bind movement (`self.CharacterMovement`))
       (set `self.PreRunWalkSpeed` (`CharacterMovementComponent.MaxWalkSpeed` movement))
       (`self.RefreshRunSpeed`)))
-  (:`Completed` (set `self.SprintTime` 0.0) (`self.RestoreWalkingSpeed`))
-  (:`Canceled` (set `self.SprintTime` 0.0) (`self.RestoreWalkingSpeed`)))
+  (:`Completed` (`OSCharacterActionComponent.ResetSprint` (`self.CharacterActions`)) (`self.RestoreWalkingSpeed`))
+  (:`Canceled` (`OSCharacterActionComponent.ResetSprint` (`self.CharacterActions`)) (`self.RestoreWalkingSpeed`)))
 
 (fn `RefreshRunSpeed`
   (bind axes (`self.MoveAxes`))
-  (set `self.StraightAhead` (and (> (.x axes) 0.1) (< (`KismetMathLibrary.Abs` (.y axes)) 0.01)))
+  (bind forward (`OSCharacterActionComponent.IsStraightAhead` (`self.CharacterActions`) axes))
   (if (> (`self.PreRunWalkSpeed`) 0.0)
     (bind movement (`self.CharacterMovement`))
-    (bind speed (`KismetMathLibrary.SelectFloat` (`self.ForwardRunSpeed`) (`self.RunSpeed`) (`self.StraightAhead`)))
+    (bind speed (`KismetMathLibrary.SelectFloat` (`self.ForwardRunSpeed`) (`self.RunSpeed`) forward))
     (bind limit (`KismetMathLibrary.FMax` (`self.PreRunWalkSpeed`) speed))
     (if (> (`KismetMathLibrary.Abs` (- (`CharacterMovementComponent.MaxWalkSpeed` movement) limit)) 0.01)
       (set `CharacterMovementComponent.MaxWalkSpeed` movement limit))))
@@ -273,25 +273,15 @@ def configure_character(bp, run_speed):
     save(bp)
 
 
-# Lock the path only during the committed part of each dodge. Keep sampling
-# axes for the landing and pass normal movement through during recovery.
-# The diagonal mesh turn is confined to the tucked part of a roll.
-# Clip indices: 0/1 roll, 2/3 left/right, 4 back, 5/6 back-left/back-right. Distances in cm.
-# Stretch time and distance by 1.25. Reducing launch Z by 1.25 and gravity
-# by 1.25 squared keeps the low hop (~10 cm) while extending flight to 0.306 s.
-# Roll braking is scaled by 1/1.25 so the same entry speed covers the longer roll.
-DODGE_GRAPH = """
+# Enhanced Input supplies intent. CharacterActions owns motion, posture and montage timing.
+ACTION_INPUT = """
 (event `EnhancedInput|/Game/Lee_FPS/Input/Actions/IA_Move`
   (params (ActionValue))
   (:`Triggered`
     (bind (strafe advance) (`KismetMathLibrary.BreakVector2D` ActionValue))
     (set `self.MoveAxes` (`KismetMathLibrary.MakeVector` advance strafe 0.0))
     (`self.RefreshRunSpeed`)
-    (bind rolling (< (`self.DodgeClipIndex`) 2))
-    (bind steerRoll (>= (`self.DodgeElapsed`) 0.775))
-    (bind steerHop (or (not (`self.HopLaunched`)) (`self.HopCut`)))
-    (if (and (or (not (`self.Sliding`)) (`self.SlideFree`))
-             (or (not (`self.Dodging`)) (and rolling steerRoll) (and (not rolling) steerHop)))
+    (if (`OSCharacterActionComponent.CanSteer` (`self.CharacterActions`))
       (`self.AddMovementInput` (`self.GetActorForwardVector`) advance false)
       (`self.AddMovementInput` (`self.GetActorRightVector`) strafe false)))
   (:`Completed` (set `self.MoveAxes` (0 0 0)) (`self.RefreshRunSpeed`))
@@ -299,164 +289,47 @@ DODGE_GRAPH = """
 
 (event `EnhancedInput|/Game/Lee_FPS/Input/Actions/IA_Dodge`
   (:`Triggered`
-    (if (and (not (`self.LowActive`)) (not (`self.CrouchHeld`)) (not (`self.Sliding`)) (not (`self.Dodging`)) (`NavMovementComponent.IsMovingOnGround` (`self.CharacterMovement`)))
-      (`self.StopJumping`)
-      (set `self.DodgeQueued` true))))
+    (bind accepted (`OSCharacterActionComponent.RequestDodge` (`self.CharacterActions`)))
+    (if accepted (`self.StopJumping`))))
 
 (event `EnhancedInput|/Game/Lee_FPS/Input/Actions/IA_Jump`
   (:`Started`
-    (if (not (or (`self.LowActive`) (`self.CrouchHeld`) (`self.Sliding`) (`self.Dodging`) (`self.DodgeQueued`))) (`self.Jump`)))
+    (if (`OSCharacterActionComponent.CanRequestJump` (`self.CharacterActions`)) (`self.Jump`)))
   (:`Completed` (`self.StopJumping`))
   (:`Canceled` (`self.StopJumping`)))
 
-(event `self.ReceiveControllerChanged`
-  (`self.CancelLow`)
-  (`self.CancelSlide`)
-  (`self.CancelDodge`)
-  (`self.RestoreWalkingSpeed`)
-  (`self.StopJumping`))
+(event `EnhancedInput|/Game/Lee_FPS/Input/Actions/IA_Crouch`
+  (:`Started` (`OSCharacterActionComponent.SetCrouchInput` (`self.CharacterActions`) true false))
+  (:`Completed` (`OSCharacterActionComponent.SetCrouchInput` (`self.CharacterActions`) false false))
+  (:`Canceled` (`OSCharacterActionComponent.SetCrouchInput` (`self.CharacterActions`) false true)))
 
-(event `self.ReceiveEndPlay`
-  (`self.CancelLow`)
-  (`self.CancelSlide`)
-  (`self.CancelDodge`)
-  (`self.RestoreWalkingSpeed`)
-  (`self.StopJumping`))
+"""
 
-(fn `ChooseDodgeDirection`
-  (bind axes (`self.MoveAxes`))
-  (bind angle (`KismetMathLibrary.DegAtan2` (.y axes) (.x axes)))
-  (bind sector (`KismetMathLibrary.Round` (/ angle 45.0)))
-  (bind yaw (`KismetMathLibrary.SelectFloat` 180.0 (* 45.0 sector) (< (`KismetMathLibrary.VSizeXY` axes) 0.1)))
-  (bind absYaw (`KismetMathLibrary.Abs` yaw))
-  (set `self.DodgeDirection` (`KismetMathLibrary.RotateAngleAxis` (`self.GetActorForwardVector`) yaw (0 0 1)))
-  (bind mesh (`self.Mesh`))
-  (set `self.SavedMeshRotation` (`SceneComponent.RelativeRotation` mesh))
-  (bind leftZ (.z (`SceneComponent.GetSocketLocation` mesh "foot_l")))
-  (bind rightZ (.z (`SceneComponent.GetSocketLocation` mesh "foot_r")))
-  (bind useLeft (or (< yaw -1.0) (and (< absYaw 1.0) (<= leftZ rightZ))))
-  (bind roll (`KismetMathLibrary.SelectInt` 0 1 useLeft))
-  (bind side (`KismetMathLibrary.SelectInt` 2 3 (< yaw 0.0)))
-  (bind diagonal (`KismetMathLibrary.SelectInt` 5 6 (< yaw 0.0)))
-  (bind rear (`KismetMathLibrary.SelectInt` 4 diagonal (> absYaw 157.5)))
-  (bind hop (`KismetMathLibrary.SelectInt` side rear (< absYaw 112.5)))
-  (set `self.DodgeClipIndex` (`KismetMathLibrary.SelectInt` roll hop (< absYaw 67.5)))
-  (bind turn (`KismetMathLibrary.SelectFloat` yaw 0.0 (< absYaw 67.5)))
-  (set `self.DodgeFacing` (`KismetMathLibrary.MakeRotator` 0.0 0.0 turn)))
+ACTION_UPDATE = """
+(event `HandleGroundStop` :!signature `self.OnCharacterMovementUpdated`
+  (params (DeltaSeconds) (OldLocation) (OldVelocity))
+  (bind handled (`OSCharacterActionComponent.AdvanceActions` (`self.CharacterActions`)
+      DeltaSeconds (`self.MoveAxes`) (> (`self.PreRunWalkSpeed`) 0.0)))
+  (if handled
+    (set `self.StopArmed` false)
+    (set `self.StopPendingExit` false)
+    (else
+      __GROUND_STOP__)))
+"""
 
-(fn `BeginDodge`
-  (set `self.DodgeQueued` false)
-  (bind movement (`self.CharacterMovement`))
-  (bind post (`SkeletalMeshComponent.GetPostProcessInstance` (`self.Mesh`)))
-  (if (and (> (`KismetMathLibrary.VSizeXY` (`self.MoveAxes`)) 0.1) (not (`self.Sliding`))
-           (`NavMovementComponent.IsMovingOnGround` movement) (`KismetSystemLibrary.IsValid` post))
-    (`self.ChooseDodgeDirection`)
-    (bind index (`self.DodgeClipIndex`))
-    (bind clip (`KismetArrayLibrary.Array_Get` (`self.DodgeClips`) index))
-    (bind roll (< index 2))
-    (bind rate (`KismetMathLibrary.SelectFloat` 1.257143 1.6 roll))
-    (bind montage (`AnimInstance.PlaySlotAnimationAsDynamicMontage` post clip "DefaultSlot" 0.06875 0.10625 rate 1 -1.0 0.0))
-    (if (`KismetSystemLibrary.IsValid` montage)
-      (set `self.Dodging` true)
-      (set `self.StopArmed` false)
-      (set `self.StopPendingExit` false)
-      (set `self.DodgeElapsed` 0.0)
-      (set `self.HopLaunched` false)
-      (set `self.HopCut` false)
-      (if roll
-        (set `self.PreRollBraking` (`CharacterMovementComponent.BrakingDecelerationWalking` movement))
-        (set `CharacterMovementComponent.BrakingDecelerationWalking` movement 320.0)
-        (bind speed (+ (/ (`self.RollDistance`) 0.875) 144.0))
-        (set `MovementComponent.Velocity` movement (* (`self.DodgeDirection`) speed))))))
-
-(fn `FaceDodge`
-  (bind elapsed (`self.DodgeElapsed`))
-  (bind entering (`KismetMathLibrary.FClamp` (/ elapsed 0.10) 0.0 1.0))
-  (bind leaving (`KismetMathLibrary.FClamp` (/ (- 0.48 elapsed) 0.14) 0.0 1.0))
-  (bind base (`self.SavedMeshRotation`))
-  (bind angle (+ (.yaw base) (* (.yaw (`self.DodgeFacing`)) entering leaving)))
-  (`SceneComponent.K2_SetRelativeRotation` (`self.Mesh`) (`KismetMathLibrary.MakeRotator` (.roll base) (.pitch base) angle) false true))
-
-(fn `EndDodge`
-  (if (`self.Dodging`)
-    (bind movement (`self.CharacterMovement`))
-    (if (< (`self.DodgeClipIndex`) 2)
-      (set `CharacterMovementComponent.BrakingDecelerationWalking` movement (`self.PreRollBraking`)))
-    (if (and (`self.HopLaunched`) (not (`self.HopCut`)))
-      (`self.CutHopMomentum`))
-    (if (< (`KismetMathLibrary.VSizeXY` (`self.MoveAxes`)) 0.1)
-      (bind z (.z (`MovementComponent.Velocity` movement)))
-      (set `MovementComponent.Velocity` movement (`KismetMathLibrary.MakeVector` 0.0 0.0 z)))
-    (`SceneComponent.K2_SetRelativeRotation` (`self.Mesh`) (`self.SavedMeshRotation`) false true)
-    (set `self.Dodging` false)
-    (set `self.StopArmed` false)))
-
-(fn `CancelDodge`
-  (set `self.DodgeQueued` false)
+ACTION_CLEANUP = """
+(event `self.__EVENT__`
+  __RESTORE_VIEW__
   (set `self.MoveAxes` (0 0 0))
-  (if (or (`self.Dodging`) (`self.StopPendingExit`))
-    (`self.EndDodge`)
+  (set `self.StopArmed` false)
+  (if (`self.StopPendingExit`)
     (set `self.StopPendingExit` false)
     (bind post (`SkeletalMeshComponent.GetPostProcessInstance` (`self.Mesh`)))
     (if (`KismetSystemLibrary.IsValid` post)
-      (`AnimInstance.StopSlotAnimation` post 0.08 "DefaultSlot"))))
-
-(fn `StartHop`
-  (bind movement (`self.CharacterMovement`))
-  (set `self.PreHopGravity` (`CharacterMovementComponent.GravityScale` movement))
-  (set `CharacterMovementComponent.GravityScale` movement (* (`self.PreHopGravity`) 0.64))
-  (set `self.HopLaunched` true)
-  (bind distance (`KismetMathLibrary.SelectFloat` (`self.BackHopDistance`) (`self.SideHopDistance`) (>= (`self.DodgeClipIndex`) 4)))
-  (bind horizontal (* (`self.DodgeDirection`) (/ distance 0.30625)))
-  (`self.LaunchCharacter` (+ horizontal (`KismetMathLibrary.MakeVector` 0.0 0.0 134.4)) true true))
-
-(fn `CutHopMomentum`
-  (bind movement (`self.CharacterMovement`))
-  (bind axes (`KismetMathLibrary.Vector_ClampSizeMax` (`self.MoveAxes`) 1.0))
-  (bind direction (+ (* (`self.GetActorForwardVector`) (.x axes)) (* (`self.GetActorRightVector`) (.y axes))))
-  (bind resume (* direction (`CharacterMovementComponent.MaxWalkSpeed` movement)))
-  (bind z (.z (`MovementComponent.Velocity` movement)))
-  (set `MovementComponent.Velocity` movement (+ resume (`KismetMathLibrary.MakeVector` 0.0 0.0 z)))
-  (set `CharacterMovementComponent.GravityScale` movement (`self.PreHopGravity`))
-  (set `self.HopCut` true))
-
-(event `self.OnLanded`
-  (if (and (`self.Dodging`) (`self.HopLaunched`) (not (`self.HopCut`)))
-    (`self.CutHopMomentum`)))
-
-(fn `AdvanceDodge`
-  (if (< (`self.DodgeClipIndex`) 2)
-    (`self.FaceDodge`)
-    (if (not (`NavMovementComponent.IsMovingOnGround` (`self.CharacterMovement`)))
-      (`self.CancelDodge`)
-      (elif (>= (`self.DodgeElapsed`) 0.875) (`self.EndDodge`)))
-    (else (`self.AdvanceHop`))))
-
-(fn `AdvanceHop`
-  (bind elapsed (`self.DodgeElapsed`))
-  (bind grounded (`NavMovementComponent.IsMovingOnGround` (`self.CharacterMovement`)))
-  (if (not (`self.HopLaunched`))
-    (if (not grounded)
-      (`self.CancelDodge`)
-      (elif (>= elapsed 0.125) (`self.StartHop`)))
-    (else (`self.RecoverHop`))))
-
-(fn `RecoverHop`
-  (bind elapsed (`self.DodgeElapsed`))
-  (bind grounded (`NavMovementComponent.IsMovingOnGround` (`self.CharacterMovement`)))
-  (if (and (not (`self.HopCut`)) (or grounded (>= elapsed 0.45)))
-    (`self.CutHopMomentum`))
-  (bind moving (> (`KismetMathLibrary.VSizeXY` (`self.MoveAxes`)) 0.1))
-  (bind post (`SkeletalMeshComponent.GetPostProcessInstance` (`self.Mesh`)))
-  (if (and moving (`self.StopPendingExit`))
-    (set `self.StopPendingExit` false)
-    (if (`KismetSystemLibrary.IsValid` post)
       (`AnimInstance.StopSlotAnimation` post 0.08 "DefaultSlot")))
-  (if (and grounded (not moving) (>= elapsed 0.4875) (not (`self.StopPendingExit`)))
-    (if (`KismetSystemLibrary.IsValid` post)
-      (`AnimInstance.PlaySlotAnimationAsDynamicMontage` post (`self.HopRecoveryIdle`) "DefaultSlot" 0.1375 0.125 1.0 1 -1.0 0.0)
-      (set `self.StopPendingExit` true)))
-  (if (>= elapsed 0.625) (`self.EndDodge`)))
+  (`OSCharacterActionComponent.ResetActionState` (`self.CharacterActions`))
+  (`self.RestoreWalkingSpeed`)
+  (`self.StopJumping`))
 """
 
 
@@ -465,445 +338,10 @@ DODGE_CLIPS = ("M_Neutral_Jump_F_Land_Roll_Lfoot", "M_Neutral_Jump_F_Land_Roll_R
 DODGE_PATH = ROOT + "/Animations/Locomotion/Dodge/"
 
 
-def configure_dodge(bp):
-    if editor.find_graph(bp, "BeginDodge"):
-        return
-    original = read_graph(bp)
-    clips = [assets.load_asset(DODGE_PATH + name) for name in DODGE_CLIPS]
-    idle = assets.load_asset(ROOT + "/Animations/Locomotion/Idle/M_Neutral_Stand_Idle_Loop")
-    if not idle or not all(clips):
-        raise RuntimeError("Missing dodge or idle sequence")
-    # Reuse movement updates for timing and guard the existing stop selector.
-    stop = next((s for s in original.split("\n\n") if s.startswith("(event `HandleGroundStop`")), None)
-    if stop is None:
-        stop = """(event `HandleGroundStop` :!signature `self.OnCharacterMovementUpdated`
-  (params (DeltaSeconds) (OldLocation) (OldVelocity))
-  (if (and (`self.StopPendingExit`) (or (not (`NavMovementComponent.IsMovingOnGround` (`self.CharacterMovement`)))
-      (> (`KismetMathLibrary.VSizeXY` (`CharacterMovementComponent.GetCurrentAcceleration` (`self.CharacterMovement`))) 1.0)))
-    (set `self.StopPendingExit` false)
-    (`AnimInstance.StopSlotAnimation` (`SkeletalMeshComponent.GetPostProcessInstance` (`self.Mesh`)) 0.1 "DefaultSlot")))"""
-        setup = """(event `self.ReceiveBeginPlay`
-  (`SkeletalMeshComponent.SetOverridePostProcessAnimBP` (`self.Mesh`) "/Game/Lee_FPS/Blueprints/ABP_OSStopPostProcess.ABP_OSStopPostProcess_C" true)
-  (add `self.OnCharacterMovementUpdated` (`|CreateDelegate` :!event `HandleGroundStop`)))"""
-        for flag in ("StopArmed", "StopPendingExit"):
-            add_variable(bp, flag, editor.get_basic_type_by_name("bool"))
-    else:
-        setup = ""
-    head, params, body = stop.strip().split("\n", 2)
-    if "DeltaSeconds" not in params or not body.endswith(")"):
-        raise RuntimeError("Unexpected movement update signature")
-    gate = """  (if (`self.Dodging`)
-    (set `self.DodgeElapsed` (+ (`self.DodgeElapsed`) DeltaSeconds))
-    (`self.AdvanceDodge`)
-    (elif (`self.DodgeQueued`) (`self.BeginDodge`)
-    (else
-"""
-    stop = head + "\n" + params + "\n" + gate + body[:-1] + "))))"
-    seq = editor.get_object_reference_type(u.AnimSequence.static_class())
-    entries = [
-        (editor.get_basic_type_by_name("bool"), "Dodging DodgeQueued HopLaunched HopCut"),
-        (editor.get_basic_type_by_name("int"), "DodgeClipIndex"),
-        (editor.get_basic_type_by_name("double"), "DodgeElapsed PreRollBraking PreHopGravity RollDistance SideHopDistance BackHopDistance"),
-        (editor.get_struct_type(u.Vector.static_struct()), "MoveAxes DodgeDirection"),
-        (editor.get_struct_type(u.Rotator.static_struct()), "SavedMeshRotation DodgeFacing"),
-        (seq, "HopRecoveryIdle"),
-        (editor.get_array_type(seq), "DodgeClips"),
-    ]
-    for pin, names in entries:
-        for name in names.split():
-            add_variable(bp, name, pin)
-            editor.set_blueprint_variable_category(bp, name, "Dodge" if name.endswith("Distance") or name in ("DodgeClips", "HopRecoveryIdle") else "Dodge|State")
-    for name in ("ChooseDodgeDirection", "BeginDodge", "FaceDodge", "EndDodge", "CancelDodge",
-                 "StartHop", "CutHopMomentum", "AdvanceDodge", "AdvanceHop", "RecoverHop"):
-        add_function(bp, name)
-    compile_asset(bp)
-    write_graph(bp, DODGE_GRAPH + "\n" + setup + "\n" + stop)
-    defaults = u.get_default_object(bp.generated_class())
-    for name, value in (("RollDistance", 437.5), ("SideHopDistance", 312.5), ("BackHopDistance", 275.0),
-                        ("DodgeClips", clips), ("HopRecoveryIdle", idle)):
-        defaults.set_editor_property(name, value)
-    save(bp)
-
-
-# The movement update clocks both the uninterrupted sprint and the slide.
-# Slots 0/1 include the entry and glide, 2 holds a low ceiling, 3/4/5 exit.
-SLIDE_GRAPH = """
-(fn `BeginSlide`
-  (set `self.SlideRequested` false)
-  (bind movement (`self.CharacterMovement`))
-  (bind mesh (`self.Mesh`))
-  (bind post (`SkeletalMeshComponent.GetPostProcessInstance` mesh))
-  (if (and (`KismetSystemLibrary.IsValid` post) (`self.CanCrouch`))
-    (bind leftZ (.z (`SceneComponent.GetSocketLocation` mesh "foot_l")))
-    (bind rightZ (.z (`SceneComponent.GetSocketLocation` mesh "foot_r")))
-    (bind foot (`KismetMathLibrary.SelectInt` 0 1 (<= leftZ rightZ)))
-    (bind clip (`KismetArrayLibrary.Array_Get` (`self.SlideClips`) foot))
-    (bind montage (`AnimInstance.PlaySlotAnimationAsDynamicMontage` post clip "DefaultSlot" 0.09 0.10 1.0 1 -1.0 0.0))
-    (if (`KismetSystemLibrary.IsValid` montage)
-      (set `self.Sliding` true)
-      (set `self.SlideTime` 0.0)
-      (set `self.SprintTime` 0.0)
-      (set `self.SlideRising` false)
-      (set `self.SlideFree` false)
-      (set `self.StopArmed` false)
-      (set `self.StopPendingExit` false)
-      (set `self.SavedMeshRotation` (`SceneComponent.RelativeRotation` mesh))
-      (set `self.SlideCameraBase` (`SpringArmComponent.TargetOffset` (`self.CameraArm`)))
-      (set `self.StandingHeight` (`CapsuleComponent.GetUnscaledCapsuleHalfHeight` (`self.CapsuleComponent`)))
-      (set `self.PreSlideBraking` (`CharacterMovementComponent.BrakingDecelerationWalking` movement))
-      (set `CharacterMovementComponent.BrakingDecelerationWalking` movement (`self.SlideBraking`))
-      (bind forward (`self.GetActorForwardVector`))
-      (bind flat (`KismetMathLibrary.MakeVector` (.x forward) (.y forward) 0.0))
-      (set `self.SlideFacing` (`KismetMathLibrary.MakeRotFromX` flat))
-      (set `MovementComponent.Velocity` movement (* (`KismetMathLibrary.Normal` flat 0.0001) (`self.SlideSpeed`))))))
-
-(fn `FaceSlide`
-  (bind t (`self.SlideTime`))
-  (bind enter (`KismetMathLibrary.FClamp` (/ t 0.18) 0.0 1.0))
-  (bind leave (`KismetMathLibrary.SelectFloat` (`KismetMathLibrary.FClamp` (/ (- 1.15 t) 0.36) 0.0 1.0) 1.0 (`self.SlideRising`)))
-  (bind delta (`KismetMathLibrary.NormalizedDeltaRotator` (`self.SlideFacing`) (`self.K2_GetActorRotation`)))
-  (bind base (`self.SavedMeshRotation`))
-  (bind yaw (+ (.yaw base) (* (.yaw delta) enter leave)))
-  (`SceneComponent.K2_SetRelativeRotation` (`self.Mesh`) (`KismetMathLibrary.MakeRotator` (.roll base) (.pitch base) yaw) false true)
-  (bind height (`CapsuleComponent.GetUnscaledCapsuleHalfHeight` (`self.CapsuleComponent`)))
-  (bind lower (* 42.0 (`KismetMathLibrary.FClamp` (/ t 0.34) 0.0 1.0) leave))
-  (bind dz (- (- (`self.StandingHeight`) height) lower))
-  (set `SpringArmComponent.TargetOffset` (`self.CameraArm`) (+ (`self.SlideCameraBase`) (`KismetMathLibrary.MakeVector` 0.0 0.0 dz))))
-
-(fn `ReleaseSlideControl`
-  (set `CharacterMovementComponent.BrakingDecelerationWalking` (`self.CharacterMovement`) (`self.PreSlideBraking`))
-  (set `self.SlideFree` true))
-
-(fn `RiseFromSlide`
-  (bind post (`SkeletalMeshComponent.GetPostProcessInstance` (`self.Mesh`)))
-  (if (or (`self.CrouchHeld`) (and (`self.bIsCrouched`) (>= (`self.SlideTime`) 0.78)))
-    (`self.EnterLow`)
-    (else
-      (`self.UnCrouch`)
-      (if (not (`self.bIsCrouched`))
-        (set `self.SlideRising` true)
-        (set `self.SlideTime` 0.70)
-        (bind gait (`KismetMathLibrary.SelectInt` 5 4 (> (`self.PreRunWalkSpeed`) 0.0)))
-        (bind idx (`KismetMathLibrary.SelectInt` gait 3 (> (`KismetMathLibrary.VSizeXY` (`self.MoveAxes`)) 0.1)))
-        (bind clip (`KismetArrayLibrary.Array_Get` (`self.SlideClips`) idx))
-        (`AnimInstance.PlaySlotAnimationAsDynamicMontage` post clip "DefaultSlot" 0.085 0.12 2.0 1 -1.0 0.0)))))
-
-(fn `AdvanceSlide`
-  (bind movement (`self.CharacterMovement`))
-  (bind post (`SkeletalMeshComponent.GetPostProcessInstance` (`self.Mesh`)))
-  (if (or (not (`NavMovementComponent.IsMovingOnGround` movement)) (not (`KismetSystemLibrary.IsValid` post)))
-    (`self.CancelSlide`)
-    (else
-      (`self.FaceSlide`)
-      (bind t (`self.SlideTime`))
-      (if (`self.SlideRising`)
-        (if (>= t 1.20) (`self.EndSlide`)
-          (elif (and (>= t 0.81) (not (`self.SlideFree`))) (`self.ReleaseSlideControl`)))
-        (elif (or (>= t 0.70) (< (`KismetMathLibrary.VSizeXY` (`MovementComponent.Velocity` movement)) 65.0))
-          (set `self.SlideTime` (`KismetMathLibrary.FMax` t 0.70))
-          (`self.RiseFromSlide`)
-          (elif (and (>= t 0.18) (not (`self.bIsCrouched`))) (`self.Crouch`)))))))
-
-(fn `EndSlide`
-  (`self.UnCrouch`)
-  (`self.ReleaseSlideControl`)
-  (set `SpringArmComponent.TargetOffset` (`self.CameraArm`) (`self.SlideCameraBase`))
-  (`SceneComponent.K2_SetRelativeRotation` (`self.Mesh`) (`self.SavedMeshRotation`) false true)
-  (set `self.Sliding` false)
-  (set `self.StopArmed` false))
-
-(fn `CancelSlide`
-  (set `self.SprintTime` 0.0)
-  (set `self.SlideRequested` false)
-  (if (`self.Sliding`)
-    (`self.EndSlide`)
-    (bind post (`SkeletalMeshComponent.GetPostProcessInstance` (`self.Mesh`)))
-    (if (`KismetSystemLibrary.IsValid` post)
-      (`AnimInstance.StopSlotAnimation` post 0.1 "DefaultSlot"))))
-"""
-
-
 SLIDE_NAMES = ("Into_Lfoot", "Into_Rfoot", "Loop", "Out_Idle_Stand", "Out_Moving_Walk", "Out_Moving_Run")
 
 
-def declare_slide(bp):
-    seq = editor.get_object_reference_type(u.AnimSequence.static_class())
-    for pin, names in (
-        (editor.get_basic_type_by_name("bool"), "SlideRequested Sliding SlideRising SlideFree"),
-        (editor.get_basic_type_by_name("double"), "SprintTime SlideTime PreSlideBraking StandingHeight SlideRunSeconds SlideSpeed SlideBraking"),
-        (editor.get_struct_type(u.Vector.static_struct()), "SlideCameraBase"),
-        (editor.get_struct_type(u.Rotator.static_struct()), "SlideFacing"),
-        (editor.get_array_type(seq), "SlideClips"),
-    ):
-        for name in names.split():
-            add_variable(bp, name, pin)
-            category = "Slide" if name in ("SlideClips", "SlideRunSeconds", "SlideSpeed", "SlideBraking") else "Slide|State"
-            editor.set_blueprint_variable_category(bp, name, category)
-    for name in ("BeginSlide", "FaceSlide", "ReleaseSlideControl", "RiseFromSlide", "AdvanceSlide",
-                 "EndSlide", "CancelSlide"):
-        add_function(bp, name)
-    compile_asset(bp)
-
-
-# Use the net input for the speed limit. Slide qualification also checks the
-# velocity cone, so running into a wall or coasting sideways earns no time.
-FORWARD_ALIGNMENT = """(and (`self.StraightAhead`)
-  (> (`KismetMathLibrary.Dot_VectorVector` (`self.GetVelocity`) (`self.GetActorForwardVector`))
-     (* 0.92388 (`KismetMathLibrary.VSizeXY` (`self.GetVelocity`)))))"""
-
-
-def declare_forward_run(bp):
-    add_variable(bp, "ForwardRunSpeed", editor.get_basic_type_by_name("double"))
-    add_variable(bp, "StraightAhead", editor.get_basic_type_by_name("bool"))
-    add_function(bp, "RefreshRunSpeed")
-    compile_asset(bp)
-
-
-def configure_forward_run(bp, upgrade):
-    graph = FORWARD_RUN_GRAPH
-    if upgrade:
-        # Keep user changes to the rest of the existing movement delegate.
-        stop = next(s for s in read_graph(bp).split("\n\n") if s.startswith("(event `HandleGroundStop`"))
-        marker = "(and (> (`self.PreRunWalkSpeed`) 0.0) (not (`self.Sliding`))"
-        if stop.count(marker) != 1:
-            raise RuntimeError("Unexpected slide qualification graph")
-        stop = stop.replace(marker, marker + " " + FORWARD_ALIGNMENT)
-        move = DODGE_GRAPH.strip().split("\n\n")[0]
-        slide = next(s for s in SLIDE_GRAPH.strip().split("\n\n") if s.startswith("(fn `BeginSlide`"))
-        graph += "\n\n" + "\n\n".join((move, slide, stop))
-    write_graph(bp, graph)
-    actor = u.get_default_object(bp.generated_class())
-    actor.set_editor_property("ForwardRunSpeed", 600.0)
-    _, animation = component(bp, "MovementAnimation")
-    running = list(animation.get_editor_property("running"))
-    clip = assets.load_asset(ROOT + "/Animations/Locomotion/Run/M_OS_Run_Fast_F")
-    if not clip or len(running) != 8:
-        raise RuntimeError("Missing forward run clip or directional run slots")
-    running[0] = clip
-    animation.set_editor_property("running", running)
-    save(bp)
-
-
-def configure_slide(bp):
-    clips = [assets.load_asset(ROOT + "/Animations/Locomotion/Slide/M_Neutral_Slide_FootOut_" + n)
-             for n in SLIDE_NAMES]
-    if not all(clips):
-        raise RuntimeError("Missing slide clips")
-    stop = next(s for s in read_graph(bp).split("\n\n") if s.startswith("(event `HandleGroundStop`"))
-    header, params, body = stop.strip().split("\n", 2)
-    if "DeltaSeconds" not in params or not body.endswith(")") or "AdvanceSlide" in body:
-        raise RuntimeError("Unexpected movement update graph")
-    # A C press is consumed on this update, never buffered until a future sprint.
-    gate = """  (bind motion (`self.CharacterMovement`))
-  (bind running (and """ + FORWARD_ALIGNMENT + """ (> (`self.PreRunWalkSpeed`) 0.0) (not (`self.Sliding`))
-    (not (`self.Dodging`)) (not (`self.DodgeQueued`)) (not (`self.bIsCrouched`))
-    (`NavMovementComponent.IsMovingOnGround` motion)
-    (> (`KismetMathLibrary.VSizeXY` (`CharacterMovementComponent.GetCurrentAcceleration` motion)) 1.0)
-    (> (`KismetMathLibrary.VSizeXY` (`MovementComponent.Velocity` motion)) 210.0)))
-  (set `self.SprintTime` (`KismetMathLibrary.SelectFloat` (+ (`self.SprintTime`) DeltaSeconds) 0.0 running))
-  (if (`self.Sliding`)
-    (set `self.SlideTime` (+ (`self.SlideTime`) DeltaSeconds))
-    (`self.AdvanceSlide`)
-    (elif (and (`self.SlideRequested`) running (>= (`self.SprintTime`) (`self.SlideRunSeconds`)))
-      (`self.BeginSlide`)
-      (else
-        (set `self.SlideRequested` false)
-"""
-    stop = header + "\n" + params + "\n" + gate + body[:-1] + "))))"
-    # Upgrade just the input and dodge entries that need the new guards.
-    updated = [s for s in DODGE_GRAPH.strip().split("\n\n")
-               if s.startswith(("(event `EnhancedInput|", "(event `self.Receive", "(fn `BeginDodge`"))]
-    write_graph(bp, "\n\n".join(updated + [SLIDE_GRAPH, stop]))
-    actor = u.get_default_object(bp.generated_class())
-    for name, value in (("SlideClips", clips), ("SlideRunSeconds", 0.8),
-                        ("SlideSpeed", 720.0), ("SlideBraking", 540.0)):
-        actor.set_editor_property(name, value)
-    movement = actor.get_editor_property("character_movement")
-    nav = movement.get_editor_property("nav_agent_props")
-    nav.set_editor_property("can_crouch", True)
-    movement.set_editor_property("nav_agent_props", nav)
-    movement.set_editor_property("crouched_half_height", 48.0)
-    save(bp)
-
-
-LOW_GRAPH = """
-(event `EnhancedInput|/Game/Lee_FPS/Input/Actions/IA_Crouch`
-  (:`Started`
-    (set `self.CrouchHeld` true)
-    (if (and (not (`self.LowActive`)) (not (`self.Sliding`)) (not (`self.Dodging`)) (not (`self.DodgeQueued`)))
-      (set `self.SlideRequested` true)))
-  (:`Completed` (set `self.CrouchHeld` false))
-  (:`Canceled` (set `self.CrouchHeld` false) (set `self.SlideRequested` false)))
-
-(fn `PlayLowPose`
-  (bind idx (`self.LowWanted`))
-  (bind post (`SkeletalMeshComponent.GetPostProcessInstance` (`self.Mesh`)))
-  (if (and (not (== idx (`self.LowPlaying`))) (`KismetSystemLibrary.IsValid` post))
-    (bind clip (`KismetArrayLibrary.Array_Get` (`self.CrouchClips`) idx))
-    (bind loop (< idx 6))
-    (bind gait (`KismetMathLibrary.SelectFloat` 1.0 (/ (`self.CrouchSpeed`) (`KismetMathLibrary.SelectFloat` 232.0 207.0 (< idx 4))) (== idx 0)))
-    (bind action (`KismetMathLibrary.SelectFloat` 2.0 (`KismetMathLibrary.SelectFloat` 1.6 1.4 (< idx 8)) (>= idx 18)))
-    (bind rate (`KismetMathLibrary.SelectFloat` gait action loop))
-    (bind loops (`KismetMathLibrary.SelectInt` 1000 1 loop))
-    (`AnimInstance.PlaySlotAnimationAsDynamicMontage` post clip "DefaultSlot" 0.12 0.12 rate loops -1.0 0.0)
-    (set `self.LowPlaying` idx)
-    (set `self.LowAge` 0.0)))
-
-(fn `EnterLow`
-  (bind mesh (`self.Mesh`))
-  (bind movement (`self.CharacterMovement`))
-  (set `self.SprintTime` 0.0)
-  (set `self.StopArmed` false)
-  (set `self.StopPendingExit` false)
-  (set `self.LowActive` true)
-  (set `self.LowPlaying` -1)
-  (set `self.LowYaw` 0.0)
-  (set `self.LowTarget` 0.0)
-  (set `self.LowTurn` 1.0)
-  (set `self.LowDuration` 0.4)
-  (set `self.LowWasMoving` false)
-  (set `self.SavedLowSpeed` (`CharacterMovementComponent.MaxWalkSpeedCrouched` movement))
-  (set `CharacterMovementComponent.MaxWalkSpeedCrouched` movement (`self.CrouchSpeed`))
-  (if (`self.Sliding`)
-    (`self.ReleaseSlideControl`)
-    (set `self.Sliding` false)
-    (set `self.SlideRising` false)
-    (set `self.LowDrop` 42.0)
-    (`SceneComponent.K2_SetRelativeRotation` mesh (`self.SavedMeshRotation`) false true)
-    (set `self.LowWanted` (`KismetMathLibrary.SelectInt` 19 18 (> (`KismetMathLibrary.VSizeXY` (`self.MoveAxes`)) 0.1)))
-    (else
-      (set `self.SavedMeshRotation` (`SceneComponent.RelativeRotation` mesh))
-      (set `self.SlideCameraBase` (`SpringArmComponent.TargetOffset` (`self.CameraArm`)))
-      (set `self.StandingHeight` (`CapsuleComponent.GetUnscaledCapsuleHalfHeight` (`self.CapsuleComponent`)))
-      (set `self.LowDrop` 0.0)
-      (set `self.LowWanted` 6)))
-  (`self.Crouch`)
-  (`self.PlayLowPose`))
-
-(fn `SelectLowWalk`
-  (bind axes (`self.MoveAxes`))
-  (bind moving (> (`KismetMathLibrary.VSizeXY` axes) 0.1))
-  (bind side (> (`KismetMathLibrary.Abs` (.y axes)) 0.1))
-  (bind left (< (.y axes) 0.0))
-  (bind rear (< (.x axes) -0.1))
-  (bind diagonal (`KismetMathLibrary.SelectFloat` -135.0 135.0 left))
-  (bind heading (`KismetMathLibrary.SelectFloat` (`KismetMathLibrary.SelectFloat` diagonal 180.0 side) 0.0 rear))
-  (bind change (`KismetMathLibrary.Abs` (`KismetMathLibrary.NormalizeAxis` (- heading (`self.LowTarget`)))))
-  (if (and moving (> change 1.0))
-    (set `self.LowTarget` heading)
-    (`self.StartLowTurn`))
-  (if (>= (`self.LowTurn`) 1.0)
-    (bind strafe (`KismetMathLibrary.SelectInt` 4 5 left))
-    (bind forwardSide (`KismetMathLibrary.SelectInt` 2 3 left))
-    (bind lateral (`KismetMathLibrary.SelectInt` forwardSide strafe (> (.x axes) 0.1)))
-    (bind walk (`KismetMathLibrary.SelectInt` lateral 1 (and side (not rear))))
-    (set `self.LowWanted` (`KismetMathLibrary.SelectInt` walk 0 moving))
-    (`self.PlayLowPose`))
-  (set `self.LowWasMoving` moving))
-
-(fn `StartLowTurn`
-  (bind mesh (`self.Mesh`))
-  (bind leftFoot (<= (.z (`SceneComponent.GetSocketLocation` mesh "foot_l")) (.z (`SceneComponent.GetSocketLocation` mesh "foot_r"))))
-  (bind delta (`KismetMathLibrary.NormalizeAxis` (- (`self.LowTarget`) (`self.LowYaw`))))
-  (bind magnitude (`KismetMathLibrary.Abs` delta))
-  (bind left (`KismetMathLibrary.SelectFloat` -180.0 180.0 leftFoot))
-  (set `self.LowArc` (`KismetMathLibrary.SelectFloat` left delta (> magnitude 179.9)))
-  (set `self.LowStart` (`self.LowYaw`))
-  (set `self.LowTurn` 0.0)
-  (bind reface (and (not (`self.LowWasMoving`)) (> magnitude 157.5)))
-  (bind longTurn (`KismetMathLibrary.SelectFloat` 0.47 0.39 reface))
-  (set `self.LowDuration` (`KismetMathLibrary.SelectFloat` longTurn 0.20 (> magnitude 110.0)))
-  (bind turnLeft (< (`self.LowArc`) 0.0))
-  (bind foot (`KismetMathLibrary.SelectInt` 0 1 leftFoot))
-  (bind pair (`KismetMathLibrary.SelectInt` 0 2 turnLeft))
-  (bind base (`KismetMathLibrary.SelectInt` 14 10 (> magnitude 157.5)))
-  (bind moving (+ base pair foot))
-  (bind start (`KismetMathLibrary.SelectInt` 8 9 turnLeft))
-  (bind turn (`KismetMathLibrary.SelectInt` start moving reface))
-  (set `self.LowWanted` (`KismetMathLibrary.SelectInt` turn 1 (> magnitude 110.0)))
-  (set `self.LowPlaying` -1)
-  (`self.PlayLowPose`))
-
-(fn `FaceLow`
-  (bind dt (`self.LowDelta`))
-  (bind exiting (== (`self.LowPlaying`) 7))
-  (if exiting
-    (set `self.LowYaw` (`KismetMathLibrary.FInterpTo` (`self.LowYaw`) 0.0 dt 12.0))
-    (else
-      (set `self.LowTurn` (`KismetMathLibrary.FMin` 1.0 (+ (`self.LowTurn`) (/ dt (`self.LowDuration`)))))
-      (bind progress (`self.LowTurn`))
-      (bind ease (* progress progress (- 3.0 (* 2.0 progress))))
-      (bind blend (`KismetMathLibrary.SelectFloat` progress ease (or (== (`self.LowPlaying`) 8) (== (`self.LowPlaying`) 9))))
-      (bind rotated (+ (`self.LowStart`) (* blend (`self.LowArc`))))
-      (set `self.LowYaw` (`KismetMathLibrary.SelectFloat` (`self.LowTarget`) rotated (>= progress 1.0)))))
-  (bind base (`self.SavedMeshRotation`))
-  (bind angle (+ (.yaw base) (`self.LowYaw`)))
-  (`SceneComponent.K2_SetRelativeRotation` (`self.Mesh`) (`KismetMathLibrary.MakeRotator` (.roll base) (.pitch base) angle) false true)
-  (bind lowSpeed (`KismetMathLibrary.SelectFloat` 80.0 (`self.CrouchSpeed`) (< (`self.LowTurn`) 0.72)))
-  (set `CharacterMovementComponent.MaxWalkSpeedCrouched` (`self.CharacterMovement`) lowSpeed)
-  (bind target (`KismetMathLibrary.SelectFloat` 0.0 40.0 exiting))
-  (set `self.LowDrop` (`KismetMathLibrary.FInterpTo` (`self.LowDrop`) target dt 12.0))
-  (bind height (`CapsuleComponent.GetUnscaledCapsuleHalfHeight` (`self.CapsuleComponent`)))
-  (bind dz (- (- (`self.StandingHeight`) height) (`self.LowDrop`)))
-  (set `SpringArmComponent.TargetOffset` (`self.CameraArm`) (+ (`self.SlideCameraBase`) (`KismetMathLibrary.MakeVector` 0.0 0.0 dz))))
-
-(fn `UpdateLow`
-  (bind grounded (`NavMovementComponent.IsMovingOnGround` (`self.CharacterMovement`)))
-  (bind post (`SkeletalMeshComponent.GetPostProcessInstance` (`self.Mesh`)))
-  (if (or (not grounded) (not (`KismetSystemLibrary.IsValid` post)))
-    (`self.EndLow`)
-    (elif (not (`self.LowActive`))
-      (`self.EnterLow`)
-      (else
-        (set `self.LowAge` (+ (`self.LowAge`) (`self.LowDelta`)))
-        (if (`self.CrouchHeld`)
-          (`self.Crouch`)
-          (else (`self.UnCrouch`)))
-        (if (or (`self.CrouchHeld`) (`self.bIsCrouched`))
-          (`self.StayLow`)
-          (else (`self.LeaveLow`)))))))
-
-(fn `StayLow`
-  (bind idx (`self.LowPlaying`))
-  (if (== idx 7)
-    (set `self.LowWanted` 6)
-    (`self.PlayLowPose`))
-  (bind moving (> (`KismetMathLibrary.VSizeXY` (`self.MoveAxes`)) 0.1))
-  (bind wait (`KismetMathLibrary.SelectFloat` 0.16 0.34 moving))
-  (bind entering (and (== idx 6) (< (`self.LowAge`) wait)))
-  (bind landing (and (>= idx 18) (< (`self.LowAge`) 0.38)))
-  (if (not (or entering landing))
-    (`self.SelectLowWalk`))
-  (`self.FaceLow`))
-
-(fn `LeaveLow`
-  (if (not (== (`self.LowPlaying`) 7))
-    (set `self.LowWanted` 7)
-    (`self.PlayLowPose`))
-  (`self.FaceLow`)
-  (bind moving (> (`KismetMathLibrary.VSizeXY` (`self.MoveAxes`)) 0.1))
-  (if (>= (`self.LowAge`) (`KismetMathLibrary.SelectFloat` 0.16 0.30 moving))
-    (`self.EndLow`)))
-
-(fn `EndLow`
-  (if (`self.LowActive`)
-    (`self.UnCrouch`)
-    (set `self.LowActive` false)
-    (set `self.StopArmed` false)
-    (set `CharacterMovementComponent.MaxWalkSpeedCrouched` (`self.CharacterMovement`) (`self.SavedLowSpeed`))
-    (set `SpringArmComponent.TargetOffset` (`self.CameraArm`) (`self.SlideCameraBase`))
-    (`SceneComponent.K2_SetRelativeRotation` (`self.Mesh`) (`self.SavedMeshRotation`) false true)
-    (bind post (`SkeletalMeshComponent.GetPostProcessInstance` (`self.Mesh`)))
-    (if (`KismetSystemLibrary.IsValid` post)
-      (`AnimInstance.StopSlotAnimation` post 0.12 "DefaultSlot"))))
-
-(fn `CancelLow`
-  (set `self.CrouchHeld` false)
-  (`self.EndLow`))
-"""
-
-
-# Keep indices aligned with PlayLowPose and StartLowTurn. 0..5 are loops,
+# Keep indices aligned with PlayCrouchPose and StartCrouchTurn. 0..5 are loops,
 # 6/7 enter/exit, 8..17 turns, 18/19 low slide exits.
 LOW_PATHS = (["Idle/M_Neutral_Crouch_Idle_Loop"]
              + ["Crouch/M_OS_Crouch_Loop_" + d for d in ("F", "FL", "FR", "LL", "RR")]
@@ -914,53 +352,57 @@ LOW_PATHS = (["Idle/M_Neutral_Crouch_Idle_Loop"]
              + [f"Slide/M_OS_Slide_FootOut_Out_{g}_Crouch" for g in ("Idle", "Moving")])
 
 
-def declare_low(bp):
-    seq = editor.get_object_reference_type(u.AnimSequence.static_class())
-    for pin, names in (
-        (editor.get_basic_type_by_name("bool"), "CrouchHeld LowActive LowWasMoving"),
-        (editor.get_basic_type_by_name("int"), "LowPlaying LowWanted"),
-        (editor.get_basic_type_by_name("double"), "CrouchSpeed SavedLowSpeed LowYaw LowTarget LowStart LowArc LowTurn LowDuration LowAge LowDelta LowDrop"),
-        (editor.get_array_type(seq), "CrouchClips"),
-    ):
-        for name in names.split():
-            add_variable(bp, name, pin)
-            category = "Crouch" if name in ("CrouchClips", "CrouchSpeed") else "Crouch|State"
-            editor.set_blueprint_variable_category(bp, name, category)
-    for name in ("PlayLowPose", "EnterLow", "SelectLowWalk", "StartLowTurn", "FaceLow",
-                 "UpdateLow", "StayLow", "LeaveLow", "EndLow", "CancelLow"):
-        add_function(bp, name)
+# Same eight directions, two foot phases, and walk/run banks as the authored stop clips.
+GROUND_STOP = """
+(bind mesh (`self.Mesh`))
+(bind post (`SkeletalMeshComponent.GetPostProcessInstance` mesh))
+(bind motion (`self.CharacterMovement`))
+(bind grounded (`NavMovementComponent.IsMovingOnGround` motion))
+(bind accelerating (> (`KismetMathLibrary.VSizeXY` (`CharacterMovementComponent.GetCurrentAcceleration` motion)) 1.0))
+(if (and grounded (not accelerating))
+  (if (`self.StopArmed`)
+    (set `self.StopArmed` false)
+    (bind speed (`KismetMathLibrary.VSizeXY` OldVelocity))
+    (if (and (> speed 80.0) (`KismetSystemLibrary.IsValid` post))
+      (bind angle (`KismetMathLibrary.DegAtan2` (`KismetMathLibrary.Dot_VectorVector` OldVelocity (`self.GetActorRightVector`))
+          (`KismetMathLibrary.Dot_VectorVector` OldVelocity (`self.GetActorForwardVector`))))
+      (bind sector (mod (+ (`KismetMathLibrary.Round` (/ angle 45.0)) 8) 8))
+      (bind first (+ (* sector 2) (`KismetMathLibrary.SelectInt` 16 0 (> speed 210.0))))
+      (bind second (+ first 1))
+      (bind feet (`KismetMathLibrary.InverseTransformDirection` (`SceneComponent.K2_GetComponentToWorld` mesh)
+        (- (`SceneComponent.GetSocketLocation` mesh "foot_l") (`SceneComponent.GetSocketLocation` mesh "foot_r"))))
+      (bind d0 (`KismetMathLibrary.Vector_DistanceSquared` feet (`KismetArrayLibrary.Array_Get` (`self.StopFeet`) first)))
+      (bind d1 (`KismetMathLibrary.Vector_DistanceSquared` feet (`KismetArrayLibrary.Array_Get` (`self.StopFeet`) second)))
+      (bind idx (`KismetMathLibrary.SelectInt` first second (<= d0 d1)))
+      (`AnimInstance.PlaySlotAnimationAsDynamicMontage` post (`KismetArrayLibrary.Array_Get` (`self.StopClips`) idx)
+        "DefaultSlot" 0.09 0.18 1.0 1 (`KismetArrayLibrary.Array_Get` (`self.StopExits`) idx)
+        (`KismetArrayLibrary.Array_Get` (`self.StopStarts`) idx))
+      (set `self.StopPendingExit` true)))
+  (else
+    (set `self.StopArmed` grounded)
+    (if (`self.StopPendingExit`)
+      (set `self.StopPendingExit` false)
+      (if (`KismetSystemLibrary.IsValid` post)
+        (`AnimInstance.StopSlotAnimation` post 0.10 "DefaultSlot")))))
+"""
+
+
+def declare_forward_run(bp):
+    add_variable(bp, "ForwardRunSpeed", editor.get_basic_type_by_name("double"))
+    add_function(bp, "RefreshRunSpeed")
     compile_asset(bp)
 
 
-def configure_low(bp):
-    clips = [assets.load_asset(ROOT + "/Animations/Locomotion/" + path) for path in LOW_PATHS]
-    if not all(clips):
-        raise RuntimeError("Missing crouch animation")
-    original = read_graph(bp)
-    stop = next(s for s in original.split("\n\n") if s.startswith("(event `HandleGroundStop`"))
-    # Check a fresh C press for a slide first. Holding it never starts a late slide.
-    marker = "(set `self.SlideRequested` false)"
-    if stop.count(marker) != 1 or "UpdateLow" in stop:
-        raise RuntimeError("Unexpected movement delegate")
-    gate = """(set `self.SlideRequested` false)
-        (if (or (`self.LowActive`) (and (`self.CrouchHeld`) (not (`self.Dodging`)) (not (`self.DodgeQueued`))
-              (`NavMovementComponent.IsMovingOnGround` (`self.CharacterMovement`))))
-          (set `self.LowDelta` DeltaSeconds)
-          (`self.UpdateLow`)
-          (else"""
-    stop = stop.strip().replace(marker, gate) + "))"
-    stop = stop.replace("(not (`self.bIsCrouched`))", "(not (`self.bIsCrouched`)) (not (`self.LowActive`))")
-    updated = [s for s in DODGE_GRAPH.strip().split("\n\n")
-               if s.startswith(("(event `EnhancedInput|", "(event `self.Receive"))]
-    updated.extend(s for s in SLIDE_GRAPH.strip().split("\n\n")
-                   if s.startswith(("(fn `RiseFromSlide`", "(fn `AdvanceSlide`")))
-    legacy = "(event `EnhancedInput|/Game/Lee_FPS/Input/Actions/IA_Slide`"
-    if legacy in original:
-        updated.append(legacy + " :!delete)")
-    write_graph(bp, "\n\n".join(updated + [LOW_GRAPH, stop]))
+def configure_forward_run(bp):
     actor = u.get_default_object(bp.generated_class())
-    actor.set_editor_property("CrouchClips", clips)
-    actor.set_editor_property("CrouchSpeed", 160.0)
+    actor.set_editor_property("ForwardRunSpeed", 600.0)
+    _, animation = component(bp, "MovementAnimation")
+    running = list(animation.get_editor_property("running"))
+    clip = assets.load_asset(ROOT + "/Animations/Locomotion/Run/M_OS_Run_Fast_F")
+    if not clip or len(running) != 8:
+        raise RuntimeError("Missing forward run clip or directional run slots")
+    running[0] = clip
+    animation.set_editor_property("running", running)
     save(bp)
 
 
@@ -999,8 +441,7 @@ VIEW_GRAPH = """
   (bind alpha (* t t (- 3.0 (* 2.0 t))))
   (bind arm (`self.CameraArm`))
   (bind height (.z (`SpringArmComponent.TargetOffset` arm)))
-  (bind drop (- (- (`self.StandingHeight`) (`CapsuleComponent.GetUnscaledCapsuleHalfHeight` (`self.CapsuleComponent`))) (- height (.z (`self.SlideCameraBase`)))))
-  (bind lower (`KismetMathLibrary.SelectFloat` (* 0.3 drop) 0.0 (or (`self.LowActive`) (`self.Sliding`))))
+  (bind lower (* 0.3 (`OSCharacterActionComponent.GetActionCameraDrop` (`self.CharacterActions`))))
   (bind eyeZ (- (+ height (`self.EyeLift`)) lower))
   (bind aim (`SpringArmComponent.GetTargetRotation` arm))
   (bind down (`KismetMathLibrary.FClamp` (* 2.0 (- -0.5 (.z (`KismetMathLibrary.GetForwardVector` aim)))) 0.0 1.0))
@@ -1088,9 +529,10 @@ def upgrade_view(bp):
 
 
 RIFLE = ROOT + "/Weapons/Bullpup/BP_OSBullpupRifle"
-RIFLE_EVENT = """(event `EnhancedInput|/Game/Lee_FPS/Input/Actions/IA_ToggleRifle`
+RIFLE_DATA = ROOT + "/Weapons/Bullpup/DA_OSBullpupRifle"
+EQUIPMENT_EVENT = """(event `EnhancedInput|/Game/Lee_FPS/Input/Actions/IA_ToggleRifle`
   (params (ActionValue))
-  (:`Started` (`OSRifleCarryComponent.ToggleRifle` (`self.RifleCarry`))))"""
+  (:`Started` (`OSEquipmentComponent.ToggleWeapon` (`self.Equipment`) 0)))"""
 
 
 def add_mesh_socket(mesh, name, bone, local):
@@ -1154,34 +596,27 @@ def bullpup_sockets(model):
     return added_mount
 
 
-def rifle_blueprint():
+def bullpup_data():
+    """Create the sample definition once. Re-running setup preserves authored tuning."""
+    if assets.does_asset_exist(RIFLE_DATA):
+        existing = assets.load_asset(RIFLE_DATA)
+        if not isinstance(existing, u.OSWeaponDataAsset):
+            raise RuntimeError("Unexpected asset at " + RIFLE_DATA)
+        return existing
+
     model = assets.load_asset(ROOT + "/Weapons/Bullpup/mesh/SKEL_assault_rifle_bullpup")
     if not model:
         raise RuntimeError("Missing bullpup skeletal mesh")
-    added_mount = bullpup_sockets(model)
-    created = not assets.does_asset_exist(RIFLE)
-    if created:
-        bp = editor.create_blueprint_asset_with_parent(RIFLE, u.OSWeaponBase.static_class())
-        compile_asset(bp)
-    else:
-        bp = assets.load_asset(RIFLE)
-    actor = u.get_default_object(bp.generated_class())
-    if not created and not added_mount:
-        return bp.generated_class()
-    if created:
-        mesh = actor.get_editor_property("weapon_mesh")
-        mesh.set_skeletal_mesh_asset(model)
-        mesh.set_collision_enabled(u.CollisionEnabled.NO_COLLISION)
-    actor.set_editor_property("hand_socket", "WeaponSocket")
-    actor.set_editor_property("grip_offset", u.Transform())
-    actor.set_editor_property("muzzle_socket", "MuzzleSocket")
-    actor.set_editor_property("muzzle_offset", u.Vector(0, 32.75, 7.37))
-    save(bp)
-    return bp.generated_class()
+    bullpup_sockets(model)
+    if not assets.does_asset_exist(RIFLE):
+        weapon_bp = editor.create_blueprint_asset_with_parent(RIFLE, u.OSWeaponBase.static_class())
+        compile_asset(weapon_bp)
+        save(weapon_bp)
+    weapon_class = assets.load_blueprint_class(RIFLE)
+    if not weapon_class or not isinstance(u.get_default_object(weapon_class), u.OSWeaponBase):
+        raise RuntimeError("Unexpected bullpup weapon class")
 
-
-def configure_rifle(bp):
-    pose = u.OSRiflePose
+    pose = u.OSWeaponPose
     labels = ("Draw", "Idle", "Walk", "Run", "Stop", "Jump", "Fall", "Land",
               "Crouch", "CrouchWalk", "Slide", "Roll", "Hop")
     clips = {getattr(pose, name.replace("CrouchWalk", "Crouch_Walk").upper()):
@@ -1189,7 +624,40 @@ def configure_rifle(bp):
              for name in labels}
     if not all(clips.values()):
         raise RuntimeError("Missing rifle arm layers")
-    rifle = rifle_blueprint()
+
+    factory = u.DataAssetFactory()
+    factory.set_editor_property("data_asset_class", u.OSWeaponDataAsset.static_class())
+    folder, name = RIFLE_DATA.rsplit("/", 1)
+    definition = u.AssetToolsHelpers.get_asset_tools().create_asset(
+        name, folder, u.OSWeaponDataAsset.static_class(), factory)
+    if not definition:
+        raise RuntimeError("Cannot create " + RIFLE_DATA)
+    spec = definition.get_editor_property("spec")
+    spec.set_editor_property("weapon_id", "wpn_crew_rifle")
+    definition.set_editor_property("spec", spec)
+    definition.set_editor_property("weapon_class", weapon_class)
+    definition.set_editor_property("mesh", model)
+    definition.set_editor_property("muzzle_offset", u.Vector(0, 32.75, 7.37))
+    definition.set_editor_property("carry_clips", clips)
+    if not definition.is_usable():
+        raise RuntimeError("Invalid bullpup definition")
+    save(definition)
+    return definition
+
+
+def equipment_defaults(bp):
+    actor = u.get_default_object(bp.generated_class())
+    equipment = actor.get_editor_property("equipment")
+    if not equipment or not isinstance(equipment, u.OSEquipmentComponent):
+        raise RuntimeError("Build OutlineSquadronEditor with UOSEquipmentComponent first")
+    return equipment
+
+
+def configure_equipment(bp):
+    if equipment_defaults(bp).get_editor_property("weapon_slots"):
+        return
+    definition = bullpup_data()
+    pose = u.OSWeaponPose
     post = assets.load_asset(BLUEPRINTS + "/ABP_OSStopPostProcess")
     if not isinstance(u.get_default_object(post.generated_class()), u.OSRifleAnimInstance):
         editor.reparent_blueprint(post, u.OSRifleAnimInstance.static_class())
@@ -1197,27 +665,157 @@ def configure_rifle(bp):
         if not isinstance(u.get_default_object(post.generated_class()), u.OSRifleAnimInstance):
             raise RuntimeError("Unexpected post-process parent")
         save(post)
-    if not component(bp, "RifleCarry")[1]:
-        owner, _ = component(bp)
-        params = u.AddNewSubobjectParams(parent_handle=owner, new_class=u.OSRifleCarryComponent.static_class(),
-                                         blueprint_context=bp)
-        handle, reason = subobjects.add_new_subobject(params)
-        if not data.is_handle_valid(handle) or not subobjects.rename_subobject(handle, u.Text("RifleCarry")):
-            raise RuntimeError("Cannot add RifleCarry: " + str(reason))
-        compile_asset(bp)
-    write_graph(bp, RIFLE_EVENT)
+    write_graph(bp, EQUIPMENT_EVENT)
     actor = u.get_default_object(bp.generated_class())
-    actions = {seq: pose.STOP for seq in actor.get_editor_property("StopClips")}
-    for i, seq in enumerate(actor.get_editor_property("DodgeClips")):
+    # A fresh BP can use the action update before the optional stop clips are authored.
+    names = {str(name) for name in editor.list_member_variable_names(bp)}
+    stops = actor.get_editor_property("StopClips") if "StopClips" in names else ()
+    actions = {seq: pose.STOP for seq in stops}
+    motion = character_actions(bp)
+    for i, seq in enumerate(motion.get_editor_property("dodge_clips")):
         actions[seq] = pose.ROLL if i < 2 else pose.HOP
-    for seq in actor.get_editor_property("SlideClips"):
+    for seq in motion.get_editor_property("slide_clips"):
         actions[seq] = pose.SLIDE
-    for i, seq in enumerate(actor.get_editor_property("CrouchClips")):
+    for i, seq in enumerate(motion.get_editor_property("crouch_clips")):
         actions[seq] = pose.CROUCH if i in (0, 6, 7, 18) else pose.CROUCH_WALK
-    _, carry = component(bp, "RifleCarry")
-    carry.set_editor_property("rifle_class", rifle)
-    carry.set_editor_property("carry_clips", clips)
-    carry.set_editor_property("action_poses", actions)
+    slot = u.OSEquipmentSlot()
+    slot.set_editor_property("weapon_data", definition)
+    equipment = equipment_defaults(bp)
+    equipment.set_editor_property("weapon_slots", [slot])
+    equipment.set_editor_property("action_poses", actions)
+    save(bp)
+
+
+ACTION_SETTINGS = {
+    "DodgeClips": "dodge_clips", "HopRecoveryIdle": "hop_recovery_idle",
+    "RollDistance": "roll_distance", "SideHopDistance": "side_hop_distance",
+    "BackHopDistance": "back_hop_distance", "SlideClips": "slide_clips",
+    "SlideRunSeconds": "slide_run_seconds", "SlideSpeed": "slide_speed",
+    "SlideBraking": "slide_braking", "CrouchClips": "crouch_clips", "CrouchSpeed": "crouch_speed",
+}
+LEGACY_ACTION_FUNCTIONS = """
+    ChooseDodgeDirection BeginDodge FaceDodge EndDodge CancelDodge StartHop CutHopMomentum
+    AdvanceDodge AdvanceHop RecoverHop BeginSlide FaceSlide ReleaseSlideControl RiseFromSlide
+    AdvanceSlide EndSlide CancelSlide PlayLowPose EnterLow SelectLowWalk StartLowTurn
+    FaceLow UpdateLow StayLow LeaveLow EndLow CancelLow
+""".split()
+LEGACY_ACTION_FIELDS = set(ACTION_SETTINGS) | set("""
+    DodgeClipIndex DodgeDirection DodgeElapsed DodgeFacing HopCut HopLaunched PreHopGravity
+    PreRollBraking SavedMeshRotation PreSlideBraking SlideCameraBase SlideFacing SlideFree
+    SlideRising SlideTime StandingHeight LowAge LowArc LowDelta LowDrop LowDuration LowPlaying
+    LowStart LowTarget LowTurn LowWanted LowWasMoving LowYaw SavedLowSpeed
+    Dodging DodgeQueued Sliding SlideRequested LowActive CrouchHeld SprintTime StraightAhead
+""".split())
+
+
+def character_actions(bp):
+    actor = u.get_default_object(bp.generated_class())
+    actions = actor.get_editor_property("character_actions")
+    if not actions or not hasattr(actions, "advance_actions"):
+        raise RuntimeError("Build OutlineSquadronEditor with native character actions first")
+    return actions
+
+
+def action_settings(bp, names):
+    actor = u.get_default_object(bp.generated_class())
+    settings = {}
+    for old, native in ACTION_SETTINGS.items():
+        if old in names:
+            value = actor.get_editor_property(old)
+            # Copy arrays before compiling invalidates the old Blueprint CDO.
+            settings[native] = list(value) if old.endswith("Clips") else value
+    defaults = {
+        "dodge_clips": [DODGE_PATH + name for name in DODGE_CLIPS],
+        "slide_clips": [ROOT + "/Animations/Locomotion/Slide/M_Neutral_Slide_FootOut_" + n for n in SLIDE_NAMES],
+        "crouch_clips": [ROOT + "/Animations/Locomotion/" + path for path in LOW_PATHS],
+    }
+    for key, paths in defaults.items():
+        if key not in settings:
+            settings[key] = [assets.load_asset(path) for path in paths]
+        if len(settings[key]) != len(paths) or not all(settings[key]):
+            raise RuntimeError("Missing or incomplete action clips for " + key)
+    if "hop_recovery_idle" not in settings:
+        settings["hop_recovery_idle"] = assets.load_asset(ROOT + "/Animations/Locomotion/Idle/M_Neutral_Stand_Idle_Loop")
+    if not settings["hop_recovery_idle"]:
+        raise RuntimeError("Missing hop recovery idle")
+    return settings
+
+
+def migrate_character_actions(bp):
+    """Move the three authored actions to the inherited component without recreating the pawn."""
+    def members():
+        return {str(n) for n in editor.list_member_variable_names(bp) if not str(n).startswith("/")}
+
+    names = members()
+    legacy = names & LEGACY_ACTION_FIELDS
+    if not legacy and "MoveAxes" in names:
+        return
+    if not hasattr(u, "BlueprintDslToolset"):
+        raise RuntimeError("Enable BlueprintToolsets to migrate character actions")
+    character_actions(bp)
+    # Legacy function nodes may be unresolved until their owning graphs are replaced.
+    old_dodge = bool(editor.find_graph(bp, "BeginDodge"))
+    original = "" if old_dodge else read_graph(bp)
+    if "`OSCharacterActionComponent.AdvanceActions`" in original:
+        return
+    settings = action_settings(bp, names)
+    if "MoveAxes" not in names:
+        add_variable(bp, "MoveAxes", editor.get_struct_type(u.Vector.static_struct()))
+    for flag in ("StopArmed", "StopPendingExit"):
+        if flag not in names:
+            add_variable(bp, flag, editor.get_basic_type_by_name("bool"))
+
+    if not {"MoveAxes", "StopArmed", "StopPendingExit"}.issubset(names):
+        compile_asset(bp)
+    stop = GROUND_STOP if "StopClips" in names else "(set `self.StopArmed` false)"
+    updates = [ACTION_INPUT, FORWARD_RUN_GRAPH, ACTION_UPDATE.replace("__GROUND_STOP__", stop.strip())]
+    if not old_dodge and "(event `HandleGroundStop`" not in original:
+        updates.append("""(event `self.ReceiveBeginPlay`
+  (`SkeletalMeshComponent.SetOverridePostProcessAnimBP` (`self.Mesh`) "/Game/Lee_FPS/Blueprints/ABP_OSStopPostProcess.ABP_OSStopPostProcess_C" true)
+  (add `self.OnCharacterMovementUpdated` (`|CreateDelegate` :!event `HandleGroundStop`)))""")
+    if old_dodge:
+        updates.append("(event `self.OnLanded` :!delete)")
+    slide_input = "(event `EnhancedInput|/Game/Lee_FPS/Input/Actions/IA_Slide`"
+    if slide_input in original or (old_dodge and "SlideClips" in names and "CrouchClips" not in names):
+        updates.append(slide_input + " :!delete)")
+    restore = ""
+    if editor.find_graph(bp, "ApplyFirstPersonView"):
+        restore = "(`self.RestoreShoulderView`)"
+        updates.append(next(entry for entry in VIEW_GRAPH.split("\n\n") if entry.startswith("(fn `ApplyFirstPersonView`")))
+    for event in ("ReceiveControllerChanged", "ReceiveEndPlay"):
+        updates.append(ACTION_CLEANUP.replace("__EVENT__", event).replace("__RESTORE_VIEW__", restore))
+
+    # Detach old calls before removing the graphs, including calls between action functions.
+    obsolete = [name for name in LEGACY_ACTION_FUNCTIONS if editor.find_graph(bp, name)]
+    updates.extend("(fn `" + name + "`)" for name in obsolete)
+    write_graph(bp, "\n\n".join(updates))
+    for name in obsolete:
+        editor.remove_function_graph(bp, name)
+    if obsolete:
+        compile_asset(bp)
+    graph = read_graph(bp)
+    required = ("AdvanceActions", "SetCrouchInput", "RequestDodge", "CanSteer", "ResetActionState")
+    if not all("`OSCharacterActionComponent." + name + "`" in graph for name in required):
+        raise RuntimeError("Incomplete native action wiring")
+    if any("`self." + name + "`" in graph for name in legacy):
+        raise RuntimeError("Legacy action state is still referenced")
+    # Guard unrelated, hand-authored variables before asking UE to prune anything.
+    current = members()
+    if legacy and {name for name in current if "`self." + name + "`" not in graph} == legacy:
+        editor.remove_unused_variables(bp)
+        compile_asset(bp)
+        if members() != current - legacy:
+            raise RuntimeError("Unexpected removal of player variables")
+
+    actions = character_actions(bp)
+    for key, value in settings.items():
+        actions.set_editor_property(key, value)
+    if "SlideClips" not in names:
+        movement = u.get_default_object(bp.generated_class()).get_editor_property("character_movement")
+        nav = movement.get_editor_property("nav_agent_props")
+        nav.set_editor_property("can_crouch", True)
+        movement.set_editor_property("nav_agent_props", nav)
+        movement.set_editor_property("crouched_half_height", 48.0)
     save(bp)
 
 
@@ -1228,8 +826,9 @@ def configure_input(bp):
         raise RuntimeError("Unexpected PlayerControls type")
     direct_input = (not legacy and editor.find_graph(bp, "RestoreWalkingSpeed")
                     and not editor.find_graph(bp, "ApplyPlayerMapping"))
-    if direct_input and component(bp, "RifleCarry")[1] and assets.does_asset_exist(CONTROLLER):
-        rifle_blueprint()
+    if (direct_input and assets.does_asset_exist(CONTROLLER)
+            and equipment_defaults(bp).get_editor_property("weapon_slots")):
+        migrate_character_actions(bp)
         return assets.load_blueprint_class(CONTROLLER)
 
     if not hasattr(u, "BlueprintDslToolset"):
@@ -1249,22 +848,12 @@ def configure_input(bp):
     new_forward = not editor.find_graph(bp, "RefreshRunSpeed")
     if new_forward:
         declare_forward_run(bp)
-    new_slide = not editor.find_graph(bp, "BeginSlide")
-    if new_slide:
-        declare_slide(bp)
-    new_low = not editor.find_graph(bp, "UpdateLow")
-    if new_low:
-        declare_low(bp)
-    configure_dodge(bp)
-    if new_slide:
-        configure_slide(bp)
+    migrate_character_actions(bp)
     if new_forward:
-        configure_forward_run(bp, upgrade=not new_slide)
-    if new_low:
-        configure_low(bp)
+        configure_forward_run(bp)
     if not editor.find_graph(bp, "ApplyFirstPersonView"):
         configure_view(bp)
     elif not editor.find_graph(bp, "RestoreViewHead"):
         upgrade_view(bp)
-    configure_rifle(bp)
+    configure_equipment(bp)
     return controller.generated_class()

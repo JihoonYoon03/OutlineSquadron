@@ -5,8 +5,10 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
 #include "BoneContainer.h"
-#include "FPS/Lee_FPS/OSRifleCarryComponent.h"
+#include "FPS/Lee_FPS/Character/OSSoldierCharacter.h"
+#include "FPS/Lee_FPS/OSEquipmentComponent.h"
 #include "FPS/Lee_FPS/OSWeaponBase.h"
+#include "FPS/Lee_FPS/OSWeaponDataAsset.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "ReferenceSkeleton.h"
@@ -72,10 +74,10 @@ namespace
         Pose[Hand].SetRotation((LowerRotation.Inverse() * Goal.GetRotation()).GetNormalized());
     }
 
-    // All UObject queries happen on the game thread. The component keeps the clips alive.
-    struct FOSRifleProxy final : FAnimInstanceProxy
+    // All UObject queries happen on the game thread. The equipped definition keeps the clips alive.
+    struct FOSWeaponCarryProxy final : FAnimInstanceProxy
     {
-        explicit FOSRifleProxy(UAnimInstance* Instance) : FAnimInstanceProxy(Instance) {}
+        explicit FOSWeaponCarryProxy(UAnimInstance* Instance) : FAnimInstanceProxy(Instance) {}
 
         TArray<FOSCarrySample, TInlineAllocator<4>> Samples;
         TArray<FCompactPoseBoneIndex> Arms;
@@ -88,12 +90,13 @@ namespace
         uint16 MaskSerial = 0;
         float Transition = 0.f;
         float Landing = 0.f;
+        int32 LastSlot = INDEX_NONE;
         float Draw = 0.f;
         bool bInAir = false;
         UAnimSequence* DrawClip = nullptr;
 
-        EOSRiflePose SelectPose(UAnimInstance* Instance, ACharacter* Owner,
-            const UOSRifleCarryComponent& Carry, float Delta)
+        EOSWeaponPose SelectPose(UAnimInstance* Instance, const ACharacter* Owner,
+            const UOSEquipmentComponent& Equipment, float Delta)
         {
             const FVector Velocity = Owner->GetVelocity();
             const double Speed = Velocity.Size2D();
@@ -103,51 +106,59 @@ namespace
 
             if (const UAnimMontage* Montage = Instance->GetCurrentActiveMontage())
             {
-                if (const auto* Action = Carry.ActionPoses.Find(Montage->GetFirstAnimReference()))
+                if (const auto* Action = Equipment.ActionPoses.Find(Montage->GetFirstAnimReference()))
                 {
                     return *Action;
                 }
             }
             if (bFalling)
             {
-                return Velocity.Z > 100.0 ? EOSRiflePose::Jump : EOSRiflePose::Fall;
+                return Velocity.Z > 100.0 ? EOSWeaponPose::Jump : EOSWeaponPose::Fall;
             }
             if (Owner->bIsCrouched)
             {
-                return Speed > 5.0 ? EOSRiflePose::CrouchWalk : EOSRiflePose::Crouch;
+                return Speed > 5.0 ? EOSWeaponPose::CrouchWalk : EOSWeaponPose::Crouch;
             }
-            if (Landing > 0.f) return EOSRiflePose::Land;
-            if (Speed > 210.0) return EOSRiflePose::Run;
-            return Speed > 5.0 ? EOSRiflePose::Walk : EOSRiflePose::Idle;
+            if (Landing > 0.f) return EOSWeaponPose::Land;
+            if (Speed > 210.0) return EOSWeaponPose::Run;
+            return Speed > 5.0 ? EOSWeaponPose::Walk : EOSWeaponPose::Idle;
         }
 
         virtual void PreUpdate(UAnimInstance* Instance, float Delta) override
         {
             FAnimInstanceProxy::PreUpdate(Instance, Delta);
-            auto* Owner = Cast<ACharacter>(Instance->GetOwningActor());
-            const auto* Carry = Owner ? Owner->FindComponentByClass<UOSRifleCarryComponent>() : nullptr;
-            Draw = Carry && IsValid(Carry->Rifle) && Carry->Rifle->Wielder == Owner ? Carry->DrawProgress : 0.f;
-            if (Draw <= 0.f)
+            const auto* Owner = Cast<AOSSoldierCharacter>(Instance->GetOwningActor());
+            const auto* Equipment = Owner ? Owner->Equipment.Get() : nullptr;
+            const auto* Weapon = Equipment ? Equipment->GetCurrentWeapon() : nullptr;
+            const auto* Data = Weapon ? Weapon->WeaponData.Get() : nullptr;
+            Draw = Data ? Equipment->DrawProgress : 0.f;
+            if (!Data || Draw <= 0.f || LastSlot != Equipment->ActiveSlot)
             {
                 Samples.Reset();
+                DrawClip = nullptr;
                 GripAlpha = 0.f;
                 bInAir = false;
                 Landing = 0.f;
-                return;
+                LastSlot = Data ? Equipment->ActiveSlot : INDEX_NONE;
             }
+            if (!Data || Draw <= 0.f) return;
 
             // The draw clip brings the support hand to the fore-end at 70%.
             // The same ramp releases it when the player reverses or stows.
             GripAlpha = FMath::SmoothStep(0.50f, 0.70f, Draw);
-            if (GripAlpha > 0.f && !Carry->Rifle->GetLeftHandGripInRightHandSpace(GripInRightHand))
+            if (GripAlpha > 0.f && !Weapon->GetLeftHandGripInRightHandSpace(GripInRightHand))
             {
                 GripAlpha = 0.f;
             }
-            DrawClip = Carry->CarryClips.FindRef(EOSRiflePose::Draw);
-            const EOSRiflePose Pose = SelectPose(Instance, Owner, *Carry, Delta);
-            UAnimSequence* Target = Carry->CarryClips.FindRef(Pose);
-            if (!Target) Target = Carry->CarryClips.FindRef(EOSRiflePose::Idle);
-            if (!Target) return;
+            DrawClip = Data->CarryClips.FindRef(EOSWeaponPose::Draw);
+            const EOSWeaponPose Pose = SelectPose(Instance, Owner, *Equipment, Delta);
+            UAnimSequence* Target = Data->CarryClips.FindRef(Pose);
+            if (!Target) Target = Data->CarryClips.FindRef(EOSWeaponPose::Idle);
+            if (!Target)
+            {
+                Samples.Reset();
+                return;
+            }
 
             if (Samples.IsEmpty() || Samples.Last().Clip != Target)
             {
@@ -264,7 +275,7 @@ namespace
 
 FAnimInstanceProxy* UOSRifleAnimInstance::CreateAnimInstanceProxy()
 {
-    return new FOSRifleProxy(this);
+    return new FOSWeaponCarryProxy(this);
 }
 
 void UOSRifleAnimInstance::DestroyAnimInstanceProxy(FAnimInstanceProxy* Proxy)

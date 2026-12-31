@@ -120,8 +120,30 @@ def configure_clips(component):
         component.set_editor_property(prop, clips)
 
 
+def soldier_blueprint():
+    """Keep the existing player's graph and component templates when changing its native base."""
+    soldier = getattr(u, "OSSoldierCharacter", None)
+    if not soldier:
+        raise RuntimeError("Build OutlineSquadronEditor with AOSSoldierCharacter before running setup_test.py")
+    if not assets.does_asset_exist(PLAYER):
+        return blueprint(PLAYER, soldier)
+
+    bp, _ = blueprint(PLAYER, u.Character)
+    defaults = u.get_default_object(bp.generated_class())
+    if isinstance(defaults, soldier):
+        return bp, False
+    if type(defaults).__base__ is not u.Character:
+        raise RuntimeError("Refusing to replace a custom player parent at " + PLAYER)
+
+    editor.reparent_blueprint(bp, soldier.static_class())
+    if not editor.compile_blueprint(bp) or not isinstance(u.get_default_object(bp.generated_class()), soldier):
+        raise RuntimeError("Failed to reparent " + PLAYER + " to AOSSoldierCharacter")
+    save(bp)
+    return bp, False
+
+
 def player_blueprint():
-    bp, created = blueprint(PLAYER, u.Character)
+    bp, created = soldier_blueprint()
     added = set()
     for name, cls, parent in (
         ("CameraArm", u.SpringArmComponent, None),
@@ -187,4 +209,5 @@ def setup():
     u.log("LEE_MODE " + mode.get_path_name())
 
 
-setup()
+if __name__ == "__main__":
+    setup()

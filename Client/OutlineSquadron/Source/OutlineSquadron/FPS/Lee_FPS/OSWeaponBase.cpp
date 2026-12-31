@@ -5,36 +5,15 @@
 #include "Components/PrimitiveComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Core/OSLog.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/SkeletalMeshSocket.h"
 #include "Engine/World.h"
+#include "FPS/Lee_FPS/OSWeaponDataAsset.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "Templates/UnrealTemplate.h"
 #include "TimerManager.h"
-
-bool FOSWeaponSpec::IsValid() const
-{
-    const auto Positive = [](float Value) { return FMath::IsFinite(Value) && Value > 0.f; };
-    if (WeaponId.IsNone() || MagazineSize < 1 || !Positive(Damage) || !Positive(RangeCm)
-        || !Positive(FireRateRPM) || !Positive(60.f / FireRateRPM) || !Positive(ReloadSeconds)
-        || !FMath::IsFinite(RecoilPitchDegrees) || RecoilPitchDegrees < 0.f
-        || !FMath::IsFinite(RecoilYawDegrees) || RecoilYawDegrees < 0.f)
-    {
-        return false;
-    }
-
-    switch (FireMethod)
-    {
-    case EOSWeaponFireMethod::Hitscan:
-        return PelletsPerShot >= 1 && PelletsPerShot <= 64
-            && SpreadHalfAngleDegrees >= 0.f && SpreadHalfAngleDegrees < 90.f;
-    case EOSWeaponFireMethod::Projectile:
-        return Positive(ProjectileSpeedCmS) && Positive(RangeCm / ProjectileSpeedCmS);
-    default:
-        return false;
-    }
-}
 
 AOSWeaponBase::AOSWeaponBase()
 {
@@ -46,11 +25,28 @@ AOSWeaponBase::AOSWeaponBase()
     WeaponMesh->SetCanEverAffectNavigation(false);
 }
 
+AOSWeaponBase* AOSWeaponBase::SpawnFromData(UWorld& World, UOSWeaponDataAsset* Data, const FTransform& Transform)
+{
+    if (!IsValid(Data) || !Data->IsUsable()) return nullptr;
+
+    AOSWeaponBase* Weapon = World.SpawnActorDeferred<AOSWeaponBase>(
+        Data->WeaponClass.Get(), Transform, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+    if (!IsValid(Weapon)) return nullptr;
+
+    Weapon->WeaponData = Data;
+    Weapon->WeaponMesh->SetSkeletalMesh(Data->Mesh);
+    Weapon->FinishSpawning(Transform);
+    return IsValid(Weapon) && !Weapon->IsActorBeingDestroyed() ? Weapon : nullptr;
+}
+
 void AOSWeaponBase::BeginPlay()
 {
-    // Initialize once. Re-equipping must not refill the magazine or reset the cooldown.
-    MagazineAmmo = FMath::Max(0, Spec.MagazineSize);
-    ReserveAmmo = FMath::Max(0, StartingReserve);
+    // Each instance owns its ammunition. Switching slots must never refill a magazine.
+    if (IsValid(WeaponData) && WeaponData->IsUsable())
+    {
+        MagazineAmmo = WeaponData->Spec.MagazineSize;
+        ReserveAmmo = WeaponData->StartingReserve;
+    }
     SetActorHiddenInGame(true);
     Super::BeginPlay();
 }
@@ -72,12 +68,13 @@ bool AOSWeaponBase::Equip(ACharacter* NewWielder)
     {
         return Wielder == NewWielder;
     }
-    if (!Spec.IsValid() || (Spec.FireMethod == EOSWeaponFireMethod::Projectile && !ProjectileClass))
+    if (!IsValid(WeaponData) || !WeaponData->IsUsable())
     {
-        UE_LOG(LogOSFPS, Warning, TEXT("%s has invalid weapon settings or no projectile class"), *GetName());
+        UE_LOG(LogOSFPS, Warning, TEXT("%s requires valid weapon data"), *GetName());
         return false;
     }
 
+    const FName HandSocket = WeaponData->HandSocket;
     USkeletalMeshComponent* Body = NewWielder->GetMesh();
     if (!IsValid(Body) || !Body->DoesSocketExist(HandSocket)
         || !AttachToComponent(Body, FAttachmentTransformRules::SnapToTargetNotIncludingScale, HandSocket))
@@ -90,7 +87,7 @@ bool AOSWeaponBase::Equip(ACharacter* NewWielder)
     Wielder = NewWielder;
     SetOwner(NewWielder);
     SetInstigator(NewWielder);
-    SetActorRelativeTransform(GripOffset);
+    SetActorRelativeTransform(WeaponData->GripOffset);
     SetActorHiddenInGame(false);
     Wielder->ReceiveControllerChangedDelegate.AddDynamic(this, &AOSWeaponBase::HandleControllerChanged);
     Wielder->OnEndPlay.AddDynamic(this, &AOSWeaponBase::HandleWielderEndPlay);
@@ -142,7 +139,7 @@ void AOSWeaponBase::HandleWielderEndPlay(AActor* Actor, EEndPlayReason::Type End
 
 bool AOSWeaponBase::HasShooter() const
 {
-    return HasActorBegunPlay() && !IsActorBeingDestroyed() && IsValid(Wielder)
+    return HasActorBegunPlay() && !IsActorBeingDestroyed() && IsValid(WeaponData) && IsValid(Wielder)
         && !Wielder->IsActorBeingDestroyed() && IsValid(Wielder->GetController());
 }
 
@@ -177,6 +174,7 @@ void AOSWeaponBase::FireRound()
         return;
     }
 
+    const FOSWeaponSpec& Spec = WeaponData->Spec;
     // Re-pressing the trigger cannot bypass the cooldown. Never queue a late semi-auto shot.
     const double Now = GetWorld()->GetTimeSeconds();
     if (Now < NextFireTime)
@@ -216,14 +214,14 @@ void AOSWeaponBase::FireRound()
 
 bool AOSWeaponBase::StartReload()
 {
-    if (!HasShooter() || bResolvingShot || bReloading || ReserveAmmo <= 0 || MagazineAmmo >= Spec.MagazineSize)
+    if (!HasShooter() || bResolvingShot || bReloading || ReserveAmmo <= 0 || MagazineAmmo >= WeaponData->Spec.MagazineSize)
     {
         return false;
     }
 
     StopFire();
     bReloading = true;
-    GetWorldTimerManager().SetTimer(ReloadTimer, this, &AOSWeaponBase::FinishReload, Spec.ReloadSeconds, false);
+    GetWorldTimerManager().SetTimer(ReloadTimer, this, &AOSWeaponBase::FinishReload, WeaponData->Spec.ReloadSeconds, false);
     OnWeaponStateChanged.Broadcast(this);
     return true;
 }
@@ -246,7 +244,7 @@ void AOSWeaponBase::FinishReload()
         return;
     }
 
-    const int32 Transfer = FMath::Min(Spec.MagazineSize - MagazineAmmo, ReserveAmmo);
+    const int32 Transfer = FMath::Clamp(WeaponData->Spec.MagazineSize - MagazineAmmo, 0, ReserveAmmo);
     MagazineAmmo += Transfer;
     ReserveAmmo -= Transfer;
     bReloading = false;
@@ -255,6 +253,8 @@ void AOSWeaponBase::FinishReload()
 
 bool AOSWeaponBase::GetLeftHandGripInRightHandSpace(FTransform& OutGrip) const
 {
+    if (!IsValid(WeaponData)) return false;
+    const FName LeftHandSocket = WeaponData->LeftHandSocket;
     const USkeletalMeshComponent* Body = IsValid(Wielder) ? Wielder->GetMesh() : nullptr;
     if (!IsValid(Body) || WeaponMesh->GetAttachParent() != Body || LeftHandSocket.IsNone()
         || !WeaponMesh->GetSocketByName(LeftHandSocket))
@@ -277,13 +277,16 @@ bool AOSWeaponBase::GetLeftHandGripInRightHandSpace(FTransform& OutGrip) const
 
 FVector AOSWeaponBase::GetMuzzleLocation() const
 {
+    if (!IsValid(WeaponData)) return WeaponMesh->GetComponentLocation();
+    const FName MuzzleSocket = WeaponData->MuzzleSocket;
     return WeaponMesh->DoesSocketExist(MuzzleSocket)
         ? WeaponMesh->GetSocketLocation(MuzzleSocket)
-        : WeaponMesh->GetComponentTransform().TransformPosition(MuzzleOffset);
+        : WeaponMesh->GetComponentTransform().TransformPosition(WeaponData->MuzzleOffset);
 }
 
 bool AOSWeaponBase::ExecuteShot(FOSWeaponShot& Shot)
 {
+    const FOSWeaponSpec& Spec = WeaponData->Spec;
     UWorld* World = GetWorld();
     Shot.Origin = GetMuzzleLocation();
     FCollisionQueryParams Query(SCENE_QUERY_STAT(OSWeaponFire), false, Wielder.Get());
@@ -326,11 +329,12 @@ bool AOSWeaponBase::ExecuteShot(FOSWeaponShot& Shot)
 
 AActor* AOSWeaponBase::LaunchProjectile(const FVector& Origin, const FVector& Direction)
 {
+    const FOSWeaponSpec& Spec = WeaponData->Spec;
     FActorSpawnParameters Params;
     Params.Owner = this;
     Params.Instigator = Wielder.Get();
     Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::DontSpawnIfColliding;
-    AActor* Projectile = GetWorld()->SpawnActor<AActor>(ProjectileClass.Get(), Origin, Direction.Rotation(), Params);
+    AActor* Projectile = GetWorld()->SpawnActor<AActor>(WeaponData->ProjectileClass.Get(), Origin, Direction.Rotation(), Params);
     if (!IsValid(Projectile))
     {
         return nullptr;
@@ -370,6 +374,7 @@ void AOSWeaponBase::ApplyRecoil() const
         return;
     }
 
+    const FOSWeaponSpec& Spec = WeaponData->Spec;
     // Work in degrees so legacy mouse input scaling cannot invert the kick.
     FRotator Rotation = Player->GetControlRotation();
     Rotation.Pitch += Spec.RecoilPitchDegrees;

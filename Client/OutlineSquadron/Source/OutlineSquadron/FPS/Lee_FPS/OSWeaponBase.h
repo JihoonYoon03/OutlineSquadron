@@ -10,6 +10,7 @@ class ACharacter;
 class AController;
 class APawn;
 class AOSWeaponBase;
+class UOSWeaponDataAsset;
 class USkeletalMeshComponent;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOSWeaponFired, AOSWeaponBase*, Weapon, const FOSWeaponShot&, Shot);
@@ -23,6 +24,9 @@ class OUTLINESQUADRON_API AOSWeaponBase : public AActor
 
 public:
     AOSWeaponBase();
+
+    /** Assign the definition before construction scripts and BeginPlay run. */
+    static AOSWeaponBase* SpawnFromData(UWorld& World, UOSWeaponDataAsset* Data, const FTransform& Transform);
 
     UFUNCTION(BlueprintCallable, Category="Weapon")
     bool Equip(ACharacter* NewWielder);
@@ -55,8 +59,8 @@ public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Weapon")
     TObjectPtr<USkeletalMeshComponent> WeaponMesh;
 
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Weapon")
-    FOSWeaponSpec Spec;
+    UPROPERTY(Transient, BlueprintReadOnly, Category="Weapon")
+    TObjectPtr<UOSWeaponDataAsset> WeaponData;
 
     UPROPERTY(Transient, BlueprintReadOnly, Category="Weapon")
     TObjectPtr<ACharacter> Wielder;
@@ -84,30 +88,6 @@ protected:
 
     /** Return false if the shot could not be launched. The base handles ammo and timing. */
     virtual bool ExecuteShot(FOSWeaponShot& Shot);
-
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Weapon|Ammo", meta=(ClampMin="0"))
-    int32 StartingReserve = 90;
-
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Weapon|Attachment")
-    FName HandSocket = TEXT("WeaponSocket");
-
-    /** Optional per-weapon correction after snapping to the character socket. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Weapon|Attachment")
-    FTransform GripOffset = FTransform::Identity;
-
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Weapon|Attachment")
-    FName LeftHandSocket = TEXT("LeftHandSocket");
-
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Weapon|Attachment")
-    FName MuzzleSocket = TEXT("MuzzleSocket");
-
-    /** Local offset for meshes without a muzzle socket. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Weapon|Attachment")
-    FVector MuzzleOffset = FVector(50.0, 0.0, 0.0);
-
-    /** Requires a collision root and a UProjectileMovementComponent. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Weapon|Projectile")
-    TSubclassOf<AActor> ProjectileClass;
 
 private:
     bool HasShooter() const;
